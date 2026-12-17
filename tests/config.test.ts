@@ -62,7 +62,7 @@ test("ConfigStore: default, patch e persistenza", () => {
       palette: "warm",
       fontSize: 14,
       threadWidth: 56,
-      quickPhrases: ["继续", "总结一下", "写个测试"],
+      quickPhrases: [],
       openWorkspaces: [],
       promptTemplates: [],
       historyLimit: 120,
@@ -150,6 +150,31 @@ test("ConfigStore preserves the hand-edited tooltip limit across other settings 
     assert.equal(store.get().linkTooltipMaxChars, 80);
     store.patch({ theme: "dark" });
     assert.equal(new ConfigStore(dir).get().linkTooltipMaxChars, 80);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("ConfigStore: patch normalizes invalid UI fields before writing", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-webview-config-normalize-"));
+  try {
+    const store = new ConfigStore(dir);
+    store.patch({
+      palette: "bogus" as never,
+      fontSize: 999,
+      threadWidth: 1,
+      openWorkspaces: ["  ", "/tmp/ws", ""],
+    });
+    const current = store.get();
+    assert.equal(current.palette, "warm");
+    assert.equal(current.fontSize, 24);
+    assert.equal(current.threadWidth, 40);
+    assert.deepEqual(current.openWorkspaces, ["/tmp/ws"]);
+    const onDisk = JSON.parse(readFileSync(join(dir, "config.json"), "utf8"));
+    assert.equal(onDisk.palette, "warm");
+    assert.equal(onDisk.fontSize, 24);
+    assert.equal(onDisk.threadWidth, 40);
+    assert.deepEqual(onDisk.openWorkspaces, ["/tmp/ws"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

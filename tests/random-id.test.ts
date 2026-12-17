@@ -1,6 +1,5 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { randomId } from "../src/shared/random-id.ts";
 
 function sequentialBytes(): (array: Uint8Array) => Uint8Array {

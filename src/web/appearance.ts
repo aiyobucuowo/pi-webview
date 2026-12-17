@@ -2,15 +2,25 @@
 // Values live in UserConfig (config.json) and are applied as CSS variables
 // on the document root; style.css provides the palette token sets.
 
-import type { PaletteId } from "../ide/protocol.ts";
+import {
+  DEFAULT_FONT_SIZE,
+  MAX_FONT_SIZE,
+  MIN_FONT_SIZE,
+  PALETTES,
+  normalizeFontSize,
+  normalizePalette,
+  normalizeThreadWidth,
+} from "../ide/config-normalize.ts";
 
-export const PALETTES: readonly PaletteId[] = ["warm", "cool", "terminal"];
-
-export function normalizePalette(value: unknown): PaletteId {
-  return value === "cool" || value === "terminal" || value === "warm"
-    ? value
-    : "warm";
-}
+export {
+  DEFAULT_FONT_SIZE,
+  MAX_FONT_SIZE,
+  MIN_FONT_SIZE,
+  PALETTES,
+  normalizeFontSize,
+  normalizePalette,
+  normalizeThreadWidth,
+};
 
 /** UI font presets. Latin glyphs come from Fira Code, CJK from LXGW WenKai. */
 export const FONT_SANS_PRESETS: Record<string, string> = {
@@ -43,14 +53,6 @@ export function isPresetFont(
   presets: Record<string, string>,
 ): boolean {
   return !pref || Object.prototype.hasOwnProperty.call(presets, pref);
-}
-
-export const DEFAULT_FONT_SIZE = 14;
-
-export function normalizeFontSize(value: unknown): number {
-  const n = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(n)) return DEFAULT_FONT_SIZE;
-  return Math.min(24, Math.max(10, Math.round(n)));
 }
 
 export interface AppearancePrefs {

@@ -84,6 +84,7 @@ import {
   FONT_MONO_PRESETS,
   isPresetFont,
   normalizeFontSize,
+  normalizeThreadWidth,
   DEFAULT_FONT_SIZE,
 } from "./appearance.ts";
 import type {
@@ -130,7 +131,6 @@ import {
   configureInlineDialogs,
   inlineConfirm,
   inlineDialog,
-  inlineDialogCard,
   inlinePrompt,
   inlineSelect,
 } from "./inline-dialogs.ts";
@@ -179,14 +179,11 @@ import type { LinkImage } from "../ide/link-image.ts";
 import { ChatSearch } from "./chat-search.ts";
 import { SessionRecovery } from "./session-recovery.ts";
 import { recoverableStatuses } from "../ide/extension-ui-state.ts";
-import { renderAnsiToHtml, statusTooltipText, stripAnsi } from "./ansi.ts";
+import { renderAnsiToHtml, statusTooltipText } from "./ansi.ts";
 import {
   collapseFooterBindings,
   configureCollapseFooterUi,
-  enhanceCollapsible,
-  enhanceCollapseFooters,
   refreshCollapseFooters,
-  discardCollapseFooters,
   observeChatBlocks,
   scheduleCollapseFooterUpdate,
 } from "./collapse-footer-ui.ts";
@@ -198,7 +195,6 @@ import {
   formatProviderError,
   parseTs,
   writeLinesFromArgs,
-  type DiffStats,
 } from "./format.ts";
 import {
   streamedToolFilePath,
@@ -253,7 +249,6 @@ import {
   isBlockedNpmInstallScriptsUpdate,
   isRemoteNpmDependencyDisabledUpdate,
 } from "../ide/update-errors.ts";
-import { joinCollapseHeaderParts, shouldShowCollapseFooter } from "./collapse-footer.ts";
 import {
   transitionComposerActivity,
   type ComposerActivityEvent,
@@ -326,7 +321,6 @@ import {
   agenticMetricIcon,
   newChatIcon,
   thinkingBlocksIcon,
-  arrowUpIcon,
   settingsIcon,
   reloadIcon,
   chatIcon,
@@ -2159,12 +2153,6 @@ function updateAppearanceControls(): void {
   els.threadWidth.value = String(threadWidthPref);
 }
 
-function normalizeThreadWidth(value: unknown): number {
-  const n = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(n)) return 56;
-  return Math.min(240, Math.max(40, Math.round(n)));
-}
-
 function applyThreadWidth(): void {
   document.documentElement.style.setProperty("--thread-max-width", `${threadWidthPref}rem`);
 }
@@ -2635,84 +2623,22 @@ async function openLocalLink(path: string): Promise<void> {
   }
 }
 
-async function requestConfig(): Promise<void> {
-  const res = await ideRequest({ type: "getConfig" });
-  if (res?.ok && typeof res.data === "object" && res.data !== null) {
-    const cfg = res.data as Partial<UserConfig>;
-    linkTooltipMaxChars = normalizeLinkTooltipMaxChars(cfg.linkTooltipMaxChars);
-    if (cfg.theme && !forcedTheme) {
-      themePref = cfg.theme;
-      applyTheme(themePref);
-    }
-    palettePref = normalizePalette(cfg.palette);
-    fontSansPref =
-      typeof cfg.fontSans === "string" && cfg.fontSans ? cfg.fontSans : undefined;
-    fontMonoPref =
-      typeof cfg.fontMono === "string" && cfg.fontMono ? cfg.fontMono : undefined;
-    fontSizePref = normalizeFontSize(cfg.fontSize);
-    threadWidthPref = normalizeThreadWidth(cfg.threadWidth);
-    applyAppearancePrefs();
-    applyThreadWidth();
-    updateAppearanceControls();
-    templates?.setConfig(cfg.promptTemplates, cfg.quickPhrases);
-    timeFormatPref = cfg.timeFormat === "12" ? "12" : "24";
-    els.timeFormat.value = timeFormatPref;
-    refreshMessageTimestamps();
-    const loc = cfg.locale ?? null;
-    if (isLocaleId(loc)) setLocale(loc);
-    if (typeof cfg.historyLimit === "number" && cfg.historyLimit >= 1) {
-      historyLimit = Math.floor(cfg.historyLimit);
-    }
-    if (
-      cfg.notifications === "desktop" ||
-      cfg.notifications === "vscode" ||
-      cfg.notifications === "off"
-    ) {
-      notificationsDefault = cfg.notifications;
-    }
-    const sbp = cfg.statsBarPosition;
-    const effectivePosition =
-      sbp === "above" || sbp === "below" || sbp === "topbar" ? sbp : statsBarPosition;
-    applyStatsBarPosition(effectivePosition);
-    const effectiveCompact = effectiveStatsBarCompact(
-      cfg.statsBarCompact,
-      effectivePosition,
-    );
-    applyStatsBarCompact(effectiveCompact);
-    // One-time migration from the old placement-dependent layout. Persisting
-    // the inferred value makes later position changes truly independent.
-    if (typeof cfg.statsBarCompact !== "boolean") {
-      persistWebviewConfig({ statsBarCompact: effectiveCompact });
-    }
-    agenticThinking = cfg.agenticThinking === true;
-    els.agenticThinking.checked = agenticThinking;
-    allowRemoteNpmUpdates = cfg.allowRemoteNpmUpdates === true;
-    els.allowRemoteNpmUpdates.checked = allowRemoteNpmUpdates;
-    dangerouslyAllowAllNpmScripts = cfg.dangerouslyAllowAllNpmScripts === true;
-    els.allowNpmInstallScripts.checked = dangerouslyAllowAllNpmScripts;
-    browserPersistentPermissions = normalizeBrowserPersistentPermissions(
-      cfg.browserToolPermissions,
-    );
-    hiddenStatusKeys = normalizeHiddenStatusKeys(cfg.hiddenStatusKeys);
-    openWorkspaces = normalizeWorkspaceList(cfg.openWorkspaces);
-    applySpeechConfig(cfg.speechToText);
-    renderStatusSlots();
-    applyUiStrings();
-  }
-}
-
-function handleIdeResponse(res: IdeResponse): void {
-  if (!res.ok || typeof res.data !== "object" || res.data === null) return;
-  const cfg = res.data as Partial<UserConfig>;
+/** Apply the shared UserConfig fields. `full` is the initial config load
+ *  (migrations + full label refresh); otherwise only keys present in the
+ *  response are applied (setConfig responses return the full config, while
+ *  unrelated IDE responses simply carry no config keys). */
+function applyUserConfig(cfg: Partial<UserConfig>, full: boolean): void {
   const has = (key: keyof UserConfig): boolean =>
-    Object.prototype.hasOwnProperty.call(cfg, key);
+    full || Object.prototype.hasOwnProperty.call(cfg, key);
 
+  if (has("linkTooltipMaxChars") && typeof cfg.linkTooltipMaxChars === "number") {
+    linkTooltipMaxChars = normalizeLinkTooltipMaxChars(cfg.linkTooltipMaxChars);
+  }
   if (has("theme") && cfg.theme && !forcedTheme) {
     themePref = cfg.theme;
     applyTheme(themePref);
   }
-  // Config fields are applied only when present: non-config IDE responses
-  // (trust, sessions, workspace, history, children…) must never reset them.
+
   let appearanceDirty = false;
   if (has("palette")) {
     palettePref = normalizePalette(cfg.palette);
@@ -2748,7 +2674,7 @@ function handleIdeResponse(res: IdeResponse): void {
     updateAppearanceControls();
   }
 
-  let uiStringsDirty = false;
+  let uiStringsDirty = full;
   if (has("timeFormat")) {
     const next = cfg.timeFormat === "12" ? "12" : "24";
     if (next !== timeFormatPref) {
@@ -2778,12 +2704,25 @@ function handleIdeResponse(res: IdeResponse): void {
   }
   if (has("statsBarPosition")) {
     const sbp = cfg.statsBarPosition;
-    if (sbp === "above" || sbp === "below" || sbp === "topbar") {
-      applyStatsBarPosition(sbp);
-    }
+    const effectivePosition =
+      sbp === "above" || sbp === "below" || sbp === "topbar"
+        ? sbp
+        : full
+          ? statsBarPosition
+          : undefined;
+    if (effectivePosition) applyStatsBarPosition(effectivePosition);
   }
-  if (has("statsBarCompact") && typeof cfg.statsBarCompact === "boolean") {
-    applyStatsBarCompact(cfg.statsBarCompact);
+  if (has("statsBarCompact")) {
+    const effectiveCompact = effectiveStatsBarCompact(
+      cfg.statsBarCompact,
+      statsBarPosition,
+    );
+    applyStatsBarCompact(effectiveCompact);
+    if (full && typeof cfg.statsBarCompact !== "boolean") {
+      // One-time migration from the old placement-dependent layout. Persisting
+      // the inferred value makes later position changes truly independent.
+      persistWebviewConfig({ statsBarCompact: effectiveCompact });
+    }
   }
   if (has("agenticThinking") && typeof cfg.agenticThinking === "boolean") {
     applyAgenticThinkingPreference(cfg.agenticThinking);
@@ -2806,7 +2745,6 @@ function handleIdeResponse(res: IdeResponse): void {
   }
   if (has("hiddenStatusKeys")) {
     hiddenStatusKeys = normalizeHiddenStatusKeys(cfg.hiddenStatusKeys);
-    renderStatusSlots();
   }
   if (has("openWorkspaces")) {
     openWorkspaces = normalizeWorkspaceList(cfg.openWorkspaces);
@@ -2814,7 +2752,26 @@ function handleIdeResponse(res: IdeResponse): void {
   if (has("speechToText")) {
     applySpeechConfig(cfg.speechToText);
   }
-  if (uiStringsDirty) applyUiStrings();
+  if (full) {
+    renderStatusSlots();
+    applyUiStrings();
+  } else if (uiStringsDirty) {
+    applyUiStrings();
+  } else if (has("hiddenStatusKeys") || has("speechToText")) {
+    renderStatusSlots();
+  }
+}
+
+async function requestConfig(): Promise<void> {
+  const res = await ideRequest({ type: "getConfig" });
+  if (res?.ok && typeof res.data === "object" && res.data !== null) {
+    applyUserConfig(res.data as Partial<UserConfig>, true);
+  }
+}
+
+function handleIdeResponse(res: IdeResponse): void {
+  if (!res.ok || typeof res.data !== "object" || res.data === null) return;
+  applyUserConfig(res.data as Partial<UserConfig>, false);
 }
 // --- settings (gear) → modal dialog -----------------------------------------
 
@@ -5579,8 +5536,6 @@ function applySessionState(value: unknown): void {
     currentModel = data.model;
     modelSupportsVision =
       Array.isArray(data.model.input) && data.model.input.includes("image");
-    const label = data.model.name ?? data.model.id;
-    modelInfoText = label ? [data.model.provider, label].filter(Boolean).join(" · ") : "";
     renderModelInfo();
   }
   if (typeof data.thinkingLevel === "string") {
@@ -6337,13 +6292,10 @@ async function loadHistory(): Promise<boolean> {
 
 async function fetchThinkingSettings(): Promise<void> {
   const epoch = sessionEpoch;
-  hideThinkingBlock = false;
   const res = await ideRequest({ type: "getThinkingSettings" });
   if (!isCurrentSession(epoch) || !res?.ok) return;
   const settings = res.data as ThinkingSettings | null;
-  if (typeof settings?.hideThinkingBlock === "boolean") {
-    hideThinkingBlock = settings.hideThinkingBlock;
-  }
+  void settings;
 }
 
 // pi auto-compaction thresholds (config ~/.pi/config.json): for the tooltip
@@ -6766,7 +6718,6 @@ async function fallbackResumeModel(savedModel: {
   }
   currentModel = usable;
   modelSupportsVision = Array.isArray(usable.input) && usable.input.includes("image");
-  modelInfoText = [usable.provider, usable.name ?? usable.id].filter(Boolean).join(" · ");
   renderModelInfo();
   renderAttachments();
   void fetchSessionStats();
@@ -7501,7 +7452,6 @@ function makeThinkingHead(withSpinner = true): {
 
 // pi's setting is authoritative for a chat's initial state. The header action
 // can override it for the currently displayed chat only.
-let hideThinkingBlock = false;
 let thinkingExpansionOverride: boolean | null = null;
 let thinkingChatKey: string | null = null;
 
@@ -8477,9 +8427,6 @@ function renderToolHeader(el: HTMLElement, summary: ToolSummary): void {
 }
 
 // track the last assistant text of the current turn: used to synthesize the
-// turn-complete desktop notification at agent_settled (pi does not emit one)
-let lastAssistantText = "";
-
 function finalizeMessage(msg: FinalizedMessage): void {
   if (msg.aborted) trailingToolOutputs.stop();
   const hasVisibleText = msg.text.trim().length > 0;
@@ -8576,8 +8523,6 @@ function finalizeMessage(msg: FinalizedMessage): void {
       (currentText ? currentText.textContent.trim().length > 0 : false);
     if (!hasContent) currentMsg.remove();
   }
-  // remember the answer for the turn-complete notification
-  if (msg.text.trim()) lastAssistantText = msg.text.trim();
   // A provider failure can interrupt a tool call while its arguments are
   // still streaming, before pi emits tool_execution_start/end. Finalize those
   // orphaned cards before the error becomes a visible boundary so neither the
@@ -10470,9 +10415,6 @@ function browserPermissionMessageKey(operation: BrowserToolOperation): string {
 
 type BrowserConsentDecision = "allowed" | "denied" | "consent";
 
-/** How long a request waits for the user to answer the authorization dialog. */
-const BROWSER_CONSENT_WAIT_MS = 20_000;
-
 async function allowBrowserToolOperation(
   origin: string,
   operation: BrowserToolOperation,
@@ -11451,7 +11393,6 @@ function setComposerActivity(event: ComposerActivityEvent): void {
 let piRestarting = false;
 // webview in an editor panel (not sidebar): the selection block is disabled
 let panelMode = false;
-let modelInfoText = "";
 let creditText = ""; // pi does not expose the remaining credit: stays empty until available
 let creditBalance = 0; // numeric balance (for the chip color threshold)
 let creditCurrency = "$"; // provider currency symbol (for the session cost)
@@ -11850,7 +11791,6 @@ async function openModelPopover(): Promise<void> {
             if (r.success) {
               currentModel = m;
               modelSupportsVision = Array.isArray(m.input) && m.input.includes("image");
-              modelInfoText = [m.provider, m.name ?? m.id].filter(Boolean).join(" · ");
               renderModelInfo();
               renderAttachments(); // the chips update thumbnail ↔ file icon
               void fetchSessionStats(); // context window of the new model

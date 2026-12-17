@@ -491,7 +491,7 @@
     "templateRequired": "Name and prompt are required",
     "quickPhrasesTitle": "Quick phrases",
     "quickPhrasesNote": "One phrase per line: shown as pills above the composer. Click a pill to insert it.",
-    "quickPhrasesPlaceholder": "继续\n总结一下",
+    "quickPhrasesPlaceholder": "Continue\nSummarize",
     "chatTab": "Chat",
     "fileTabClose": "Close tab",
     "cmdDescNew": "Start a new session",

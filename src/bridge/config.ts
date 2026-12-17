@@ -9,21 +9,25 @@ import { join, posix, win32 } from "node:path";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type {
   CompactionSettings,
-  PaletteId,
   PromptTemplate,
   ThinkingSettings,
-  TimeFormat,
   UserConfig,
 } from "../ide/protocol.ts";
 import {
   DEFAULT_SPEECH_TO_TEXT_CONFIG,
   normalizeSpeechToTextConfig,
 } from "../ide/speech-config.ts";
+import {
+  normalizeFontSize,
+  normalizePalette,
+  normalizeThreadWidth,
+  normalizeTimeFormat,
+} from "../ide/config-normalize.ts";
 import { getTrust } from "./trust.ts";
 
 export const DEFAULT_CONFIG: UserConfig = {
   theme: "dark",
-  quickPhrases: ["继续", "总结一下", "写个测试"],
+  quickPhrases: [],
   openWorkspaces: [],
   promptTemplates: [],
   palette: "warm",
@@ -91,10 +95,6 @@ export function readThinkingSettings(
   return { hideThinkingBlock };
 }
 
-function normalizeTimeFormat(value: unknown): TimeFormat {
-  return value === "12" ? "12" : "24";
-}
-
 function normalizeStringList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value
@@ -130,24 +130,6 @@ function normalizePromptTemplates(value: unknown): PromptTemplate[] {
     });
   }
   return out;
-}
-
-function normalizeThreadWidth(value: unknown): number {
-  const n = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(n)) return 56;
-  return Math.min(240, Math.max(40, Math.round(n)));
-}
-
-function normalizeFontSize(value: unknown): number {
-  const n = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(n)) return 14;
-  return Math.min(24, Math.max(10, Math.round(n)));
-}
-
-function normalizePalette(value: unknown): PaletteId {
-  return value === "cool" || value === "terminal" || value === "warm"
-    ? value
-    : "warm";
 }
 
 export function userConfigDir(platform: NodeJS.Platform = process.platform): string {
@@ -186,6 +168,20 @@ export class ConfigStore {
     return join(this.dir, "config.json");
   }
 
+  private normalize(config: UserConfig): UserConfig {
+    return {
+      ...config,
+      palette: normalizePalette(config.palette),
+      fontSize: normalizeFontSize(config.fontSize),
+      threadWidth: normalizeThreadWidth(config.threadWidth),
+      quickPhrases: normalizeQuickPhrases(config.quickPhrases),
+      openWorkspaces: normalizeStringList(config.openWorkspaces),
+      promptTemplates: normalizePromptTemplates(config.promptTemplates),
+      timeFormat: normalizeTimeFormat(config.timeFormat),
+      speechToText: normalizeSpeechToTextConfig(config.speechToText),
+    };
+  }
+
   private read(): UserConfig {
     try {
       const raw = readFileSync(this.configPath(), "utf-8");
@@ -193,18 +189,7 @@ export class ConfigStore {
         hiddenWorkspaces?: unknown;
       };
       delete parsed.hiddenWorkspaces;
-      return {
-        ...DEFAULT_CONFIG,
-        ...parsed,
-        palette: normalizePalette(parsed.palette),
-        fontSize: normalizeFontSize(parsed.fontSize),
-        threadWidth: normalizeThreadWidth(parsed.threadWidth),
-        quickPhrases: normalizeQuickPhrases(parsed.quickPhrases),
-        openWorkspaces: normalizeStringList(parsed.openWorkspaces),
-        promptTemplates: normalizePromptTemplates(parsed.promptTemplates),
-        timeFormat: normalizeTimeFormat(parsed.timeFormat),
-        speechToText: normalizeSpeechToTextConfig(parsed.speechToText),
-      };
+      return this.normalize({ ...DEFAULT_CONFIG, ...parsed });
     } catch {
       return { ...DEFAULT_CONFIG };
     }
@@ -215,16 +200,7 @@ export class ConfigStore {
   }
 
   patch(patch: Partial<UserConfig>): UserConfig {
-    this.config = {
-      ...this.config,
-      ...patch,
-      ...(Object.prototype.hasOwnProperty.call(patch, "timeFormat")
-        ? { timeFormat: normalizeTimeFormat(patch.timeFormat) }
-        : {}),
-      ...(Object.prototype.hasOwnProperty.call(patch, "speechToText")
-        ? { speechToText: normalizeSpeechToTextConfig(patch.speechToText) }
-        : {}),
-    };
+    this.config = this.normalize({ ...this.config, ...patch });
     this.write();
     return this.get();
   }

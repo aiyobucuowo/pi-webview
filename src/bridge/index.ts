@@ -101,7 +101,6 @@ import {
 import {
   LOOPBACK_IP,
   bindHosts,
-  effectiveClientAddress,
   isDirectLocalRequest,
   isLoopbackAddress,
   isRemoteConnection,
@@ -1406,7 +1405,7 @@ function main(): void {
       } else {
         respond(req.id ?? "", {
           ok: false,
-          error: "no IDE (use --mock-ide to simulate)",
+          error: `unsupported IDE request in standalone bridge: ${req.type}`,
         });
       }
     };

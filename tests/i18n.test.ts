@@ -67,3 +67,10 @@ test("locale: nessuna etichetta multi-parola resta in inglese nella UI italiana"
     `etichette non tradotte in it.json: ${untranslated.join(", ")}`,
   );
 });
+
+test("locale: english UI values contain no hardcoded CJK text", () => {
+  const bad = Object.entries(LOCALES.en.ui).filter(
+    ([, value]) => typeof value === "string" && /[\u4e00-\u9fff]/.test(value),
+  );
+  assert.deepEqual(bad.map(([key]) => key), []);
+});

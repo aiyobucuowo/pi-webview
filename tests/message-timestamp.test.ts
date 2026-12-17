@@ -60,12 +60,18 @@ test("the timestamp stays discreet and reveals itself on hover", () => {
 });
 
 test("non-config IDE responses cannot reset the clock format", () => {
-  const fn = /function handleIdeResponse\(res: IdeResponse\): void \{[\s\S]*?\n\}/.exec(
+  const fn = /function applyUserConfig\(cfg: Partial<UserConfig>, full: boolean\): void \{[\s\S]*?\n\}/.exec(
     main,
   )?.[0];
-  assert.ok(fn, "handleIdeResponse not found");
+  assert.ok(fn, "applyUserConfig not found");
   assert.match(fn, /if \(has\("timeFormat"\)\)/);
-  assert.match(fn, /if \(uiStringsDirty\) applyUiStrings\(\);/);
+  assert.match(fn, /let uiStringsDirty = full;/);
+  assert.match(fn, /if \(uiStringsDirty\) \{[\s\S]*?applyUiStrings\(\);/);
+  const response = /function handleIdeResponse\(res: IdeResponse\): void \{[\s\S]*?\n\}/.exec(
+    main,
+  )?.[0];
+  assert.ok(response, "handleIdeResponse not found");
+  assert.match(response, /applyUserConfig\(res\.data as Partial<UserConfig>, false\)/);
   // opening a new chat tab must preserve the remote token query parameter
   assert.match(main, /window\.open\(pageUrlForNewSession\(location\.href\), "_blank"\)/);
 });

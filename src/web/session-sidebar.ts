@@ -41,23 +41,26 @@ function groupKey(cwd: string | undefined): string {
   return cwd ?? "";
 }
 
+/** Finds the matching workspace key using the shared path comparison (Windows
+ *  drive-letter casing/separator differences included). */
+export function resolveWorkspaceKey(
+  key: string,
+  keys: ReadonlySet<string>,
+): string | null {
+  if (keys.has(key)) return key;
+  for (const candidate of keys) {
+    if (samePath(candidate, key)) return candidate;
+  }
+  return null;
+}
+
 export function renderSessionSidebar(opts: SessionSidebarRenderOptions): void {
   const { listEl, labels } = opts;
   listEl.textContent = "";
-  const openKeyFor = (key: string): string | null => {
-    if (opts.openWorkspaces.has(key)) return key;
-    for (const candidate of opts.openWorkspaces) {
-      if (samePath(candidate, key)) return candidate;
-    }
-    return null;
-  };
-  const isGroupExpanded = (key: string): boolean => {
-    if (opts.expandedGroups.has(key)) return true;
-    for (const candidate of opts.expandedGroups) {
-      if (samePath(candidate, key)) return true;
-    }
-    return false;
-  };
+  const openKeyFor = (key: string): string | null =>
+    resolveWorkspaceKey(key, opts.openWorkspaces);
+  const isGroupExpanded = (key: string): boolean =>
+    resolveWorkspaceKey(key, opts.expandedGroups) !== null;
 
   // new session row
   const newBtn = document.createElement("button");
