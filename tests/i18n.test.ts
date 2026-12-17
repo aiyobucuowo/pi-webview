@@ -9,6 +9,13 @@ test("locale: tutte le chiavi it hanno un corrispettivo en", () => {
   }
 });
 
+test("locale: tutte le chiavi en hanno un corrispettivo it", () => {
+  for (const key of Object.keys(LOCALES.en.ui)) {
+    assert.ok(key in LOCALES.it.ui, `chiave mancante in it: ${key}`);
+    assert.ok(LOCALES.it.ui[key], `valore vuoto in it: ${key}`);
+  }
+});
+
 test("locale: t() rispetta la lingua corrente e ricade su it", () => {
   setLocale("it");
   assert.equal(t("connected"), "connesso");

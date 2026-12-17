@@ -44,6 +44,20 @@ function groupKey(cwd: string | undefined): string {
 export function renderSessionSidebar(opts: SessionSidebarRenderOptions): void {
   const { listEl, labels } = opts;
   listEl.textContent = "";
+  const openKeyFor = (key: string): string | null => {
+    if (opts.openWorkspaces.has(key)) return key;
+    for (const candidate of opts.openWorkspaces) {
+      if (samePath(candidate, key)) return candidate;
+    }
+    return null;
+  };
+  const isGroupExpanded = (key: string): boolean => {
+    if (opts.expandedGroups.has(key)) return true;
+    for (const candidate of opts.expandedGroups) {
+      if (samePath(candidate, key)) return true;
+    }
+    return false;
+  };
 
   // new session row
   const newBtn = document.createElement("button");
@@ -85,8 +99,10 @@ export function renderSessionSidebar(opts: SessionSidebarRenderOptions): void {
   // group sessions by workspace, preserving the most-recent order
   const groups = new Map<string, SessionInfo[]>();
   for (const s of filtered) {
-    const key = groupKey(s.cwd);
-    if (!key || !opts.openWorkspaces.has(key)) continue;
+    const rawKey = groupKey(s.cwd);
+    if (!rawKey) continue;
+    const key = openKeyFor(rawKey);
+    if (!key) continue;
     const bucket = groups.get(key);
     if (bucket) bucket.push(s);
     else groups.set(key, [s]);
@@ -110,7 +126,7 @@ export function renderSessionSidebar(opts: SessionSidebarRenderOptions): void {
     const name = sessionDirectoryName(key) || "…";
     const isCurrent = !!opts.workspacePath && !!key && samePath(key, opts.workspacePath);
     // searching always reveals matching groups
-    const expanded = searching || opts.expandedGroups.has(key);
+    const expanded = searching || isGroupExpanded(key);
     const groupEl = document.createElement("section");
     groupEl.className = "sidebar-group";
     groupEl.dataset.group = key;

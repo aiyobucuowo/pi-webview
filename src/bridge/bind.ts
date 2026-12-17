@@ -84,3 +84,23 @@ export function websocketProtocol(
     ? "wss"
     : "ws";
 }
+
+/** Local `/bridge-config.json` exemption: direct loopback socket, loopback
+ *  Host header, and no proxy forwarding headers (attacker-controlled behind a
+ *  local reverse proxy). Anything else must prove the launch token. */
+export function isDirectLocalRequest(
+  authority: string | undefined,
+  peerAddress: string | undefined,
+  hasForwardedHeaders: boolean,
+): boolean {
+  if (hasForwardedHeaders || !isLoopbackAddress(peerAddress)) return false;
+  if (!authority) return false;
+  try {
+    const hostname = new URL(`http://${authority}`).hostname
+      .replace(/\.$/, "")
+      .toLowerCase();
+    return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
+  } catch {
+    return false;
+  }
+}

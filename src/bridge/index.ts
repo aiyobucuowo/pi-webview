@@ -20,7 +20,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, extname, join, normalize } from "node:path";
+import { dirname, extname, join, normalize, sep } from "node:path";
 import { randomBytes } from "node:crypto";
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import type {
@@ -102,6 +102,7 @@ import {
   LOOPBACK_IP,
   bindHosts,
   effectiveClientAddress,
+  isDirectLocalRequest,
   isLoopbackAddress,
   isRemoteConnection,
   normalizeBindIp,
@@ -235,12 +236,20 @@ const MIME: Record<string, string> = {
 };
 
 function serveStatic(root: string, req: IncomingMessage, res: ServerResponse): void {
-  const url = new URL(req.url ?? "/", "http://localhost");
-  let pathname = decodeURIComponent(url.pathname);
+  let url: URL;
+  let pathname: string;
+  try {
+    url = new URL(req.url ?? "/", "http://localhost");
+    pathname = decodeURIComponent(url.pathname);
+  } catch {
+    res.writeHead(400).end("bad request");
+    return;
+  }
   if (pathname === "/") pathname = "/index.html";
   if (pathname === "/favicon.ico") pathname = "/icon.png";
-  const filePath = normalize(join(root, pathname));
-  if (!filePath.startsWith(normalize(root))) {
+  const normalizedRoot = normalize(root);
+  const filePath = normalize(join(normalizedRoot, pathname));
+  if (filePath !== normalizedRoot && !filePath.startsWith(normalizedRoot + sep)) {
     res.writeHead(403).end("forbidden");
     return;
   }
@@ -250,6 +259,8 @@ function serveStatic(root: string, req: IncomingMessage, res: ServerResponse): v
   }
   const headers: Record<string, string> = {
     "Content-Type": MIME[extname(filePath)] ?? "application/octet-stream",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
   };
   if (pathname === "/index.html") {
     // always revalidate the shell so rebuilt assets are picked up immediately
@@ -301,6 +312,11 @@ function parseIntent(url: URL, launchIntents: Map<string, LaunchIntent>): Intent
 
 function main(): void {
   resetBridgeLogIfOversized(); // session startup: reset the log if it exceeds 2MB
+  process.on("unhandledRejection", (reason) => {
+    const message = reason instanceof Error ? reason.stack ?? reason.message : String(reason);
+    console.error(`[bridge] unhandledRejection: ${message}`);
+    bridgeLog(`unhandledRejection: ${message}`);
+  });
   const opts = parseArgs(process.argv.slice(2));
   const log = opts.debug ? (msg: string) => console.error(`[bridge] ${msg}`) : () => {};
 
@@ -479,15 +495,20 @@ function main(): void {
       return;
     }
     if (url.pathname === "/bridge-config.json") {
-      // A remote page must prove knowledge of the launch token. Without this
-      // check, exposing the HTTP port would also expose the WebSocket token to
-      // every host that can reach it. Loopback keeps the original frictionless
-      // behavior.
-      const clientAddress = effectiveClientAddress(
+      // A remote page must prove knowledge of the launch token. Only direct
+      // loopback requests without proxy forwarding headers and with a loopback
+      // Host header get the frictionless local exemption (XFF is attacker
+      // controlled behind a local reverse proxy and must never grant it).
+      const forwarded =
+        req.headers["x-forwarded-for"] ??
+        req.headers["forwarded"] ??
+        req.headers["x-real-ip"];
+      const directLocal = isDirectLocalRequest(
+        req.headers.host,
         req.socket.remoteAddress,
-        req.headers["x-forwarded-for"],
+        Boolean(forwarded),
       );
-      if (!isLoopbackAddress(clientAddress) && url.searchParams.get("token") !== token) {
+      if (!directLocal && url.searchParams.get("token") !== token) {
         res.writeHead(401).end("unauthorized");
         return;
       }
@@ -519,17 +540,33 @@ function main(): void {
   const browserHandoffs = new BrowserHandoffRegistry<Channel>();
 
   const createHttpServer = (): Server => {
-    const server = createServer((req, res) => void handleHttp(req, res));
-    server.on("upgrade", (req, socket, head) => {
-      const url = new URL(req.url ?? "/", "http://localhost");
-      if (url.searchParams.get("token") !== token) {
-        socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
-        socket.destroy();
-        return;
-      }
-      wss.handleUpgrade(req, socket, head, (ws) => {
-        wss.emit("connection", ws, req);
+    const server = createServer((req, res) => {
+      void handleHttp(req, res).catch((err: unknown) => {
+        bridgeLog(
+          `http handler failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        try {
+          if (!res.headersSent) res.writeHead(400).end("bad request");
+          else if (!res.writableEnded) res.end();
+        } catch {
+          // response already closed
+        }
       });
+    });
+    server.on("upgrade", (req, socket, head) => {
+      try {
+        const url = new URL(req.url ?? "/", "http://localhost");
+        if (url.searchParams.get("token") !== token) {
+          socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
+          socket.destroy();
+          return;
+        }
+        wss.handleUpgrade(req, socket, head, (ws) => {
+          wss.emit("connection", ws, req);
+        });
+      } catch {
+        socket.destroy();
+      }
     });
     return server;
   };
@@ -743,22 +780,25 @@ function main(): void {
       modelArgsOverride?: string[],
     ): void => {
       activeCliFlags = { ...flags };
-      pi.dispose();
       extensionUiState.clear();
-      // pi removes an empty session file while shutting down. Re-check after
-      // dispose: never resume a vanished path, but keep the applied flags for
-      // the replacement process and persist them when its JSONL appears.
-      currentSessionPath =
-        sessionPath && existsSync(sessionPath) ? sessionPath : undefined;
-      cliFlagsNeedSessionPersistence =
-        !currentSessionPath && Object.keys(activeCliFlags).length > 0;
       send({
         channel: "rpc",
         payload: { type: "connection_closed", reason: "restart" },
       });
-      pi = makePi(workspaceDir, currentSessionPath, activeCliFlags, modelArgsOverride);
-      pi.start();
-      send({ channel: "rpc", payload: { type: "pi_restarted" } });
+      // pi removes an empty session file while shutting down. Wait for the old
+      // process to actually exit before re-checking: never resume a vanished
+      // path, but keep the applied flags for the replacement process and
+      // persist them when its JSONL appears.
+      void pi.disposeAndWait().then(() => {
+        if (disposed) return;
+        currentSessionPath =
+          sessionPath && existsSync(sessionPath) ? sessionPath : undefined;
+        cliFlagsNeedSessionPersistence =
+          !currentSessionPath && Object.keys(activeCliFlags).length > 0;
+        pi = makePi(workspaceDir, currentSessionPath, activeCliFlags, modelArgsOverride);
+        pi.start();
+        send({ channel: "rpc", payload: { type: "pi_restarted" } });
+      });
     };
 
     // Workspace change: restart pi with the new cwd. `sessionPath` is used by

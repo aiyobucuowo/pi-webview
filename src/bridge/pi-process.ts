@@ -103,6 +103,10 @@ export class PiProcess {
     this.child = child;
     this.booted = false;
     this.stderrTail = [];
+    this.sending = false;
+    // Frames queued during a crash/restart window must be flushed as soon as
+    // the replacement process is available.
+    if (this.queue.length > 0) this.pump();
     // A slow Windows extension load can legitimately exceed 45 seconds.
     // Keep the process alive so pending RPC reads and UI recovery can finish.
     this.bootWatchdog = setTimeout(() => {
@@ -205,6 +209,7 @@ export class PiProcess {
         this.bootWatchdog = null;
       }
       this.child = null;
+      this.sending = false;
       this.cb.log?.(`spawn pi fallito: ${err.message}`);
       this.cb.onExit?.(null, null, err.message);
     });
@@ -220,6 +225,7 @@ export class PiProcess {
         this.bootWatchdog = null;
       }
       this.child = null;
+      this.sending = false;
       if (this.stopping) return;
       // Invalid provider/model: every retry fails identically, so the restart
       // loop must stop here and let the host fall back to the default model.
@@ -295,7 +301,9 @@ export class PiProcess {
       this.sending = false;
       this.pump();
     } else {
-      this.child.stdin.once("drain", () => {
+      const child = this.child;
+      child.stdin.once("drain", () => {
+        if (this.child !== child) return;
         this.sending = false;
         this.pump();
       });
@@ -328,5 +336,28 @@ export class PiProcess {
       }
     }
     this.child = null;
+    this.sending = false;
+    this.queue.length = 0;
+  }
+
+  /** Dispose and resolve once the old child process has actually exited. */
+  async disposeAndWait(timeoutMs = 2_500): Promise<void> {
+    const child = this.child;
+    this.dispose();
+    if (!child || child.exitCode !== null) return;
+    await new Promise<void>((resolvePromise) => {
+      let settled = false;
+      const done = (): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        child.off("exit", done);
+        child.off("error", done);
+        resolvePromise();
+      };
+      const timer = setTimeout(done, timeoutMs);
+      child.once("exit", done);
+      child.once("error", done);
+    });
   }
 }

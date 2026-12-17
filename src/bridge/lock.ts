@@ -5,7 +5,7 @@
 
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 export interface BridgeLock {
   pid: number;
@@ -38,8 +38,14 @@ export function readLock(): BridgeLock | null {
 }
 
 export function writeLock(info: BridgeLock): void {
-  mkdirSync(dirname(lockPath()), { recursive: true });
-  writeFileSync(lockPath(), JSON.stringify(info, null, 2) + "\n");
+  const path = lockPath();
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  writeFileSync(path, JSON.stringify(info, null, 2) + "\n", { mode: 0o600 });
+  try {
+    chmodSync(path, 0o600);
+  } catch {
+    // best-effort on filesystems without POSIX modes
+  }
 }
 
 export function clearLock(expectedPid?: number): void {

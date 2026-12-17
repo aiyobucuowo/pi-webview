@@ -2244,6 +2244,9 @@ function applyUiStrings(): void {
   els.sessionBtn.title = t("sessions");
   els.sessionSearch.placeholder = t("searchSessions");
   els.sidebarTitle.textContent = t("sessions");
+  els.sidebar.setAttribute("aria-label", t("sessions"));
+  els.sidebarCollapse.title = t("sidebarCollapse");
+  els.sidebarResizer.title = t("sidebarResizer");
   applySidebarSearchLabels();
   renderChildSessionsBar();
   els.sidebarNew.title = t("newSession");
@@ -2463,6 +2466,17 @@ function isWorkspaceOpen(path: string | null | undefined): boolean {
   return openWorkspaces.some((entry) => samePath(entry, path));
 }
 
+function removeExpandedWorkspace(path: string): void {
+  let changed = false;
+  for (const key of [...expandedGroups]) {
+    if (samePath(key, path)) {
+      expandedGroups.delete(key);
+      changed = true;
+    }
+  }
+  if (changed) saveExpandedGroups();
+}
+
 function addOpenWorkspace(path: string | null | undefined): boolean {
   if (!path || isWorkspaceOpen(path)) return false;
   openWorkspaces = [...openWorkspaces, path];
@@ -2490,6 +2504,7 @@ async function closeWorkspace(path: string): Promise<void> {
   const remaining = openWorkspaces.filter((entry) => !samePath(entry, path));
   if (!isActive) {
     openWorkspaces = remaining;
+    removeExpandedWorkspace(path);
     persistWebviewConfig({ openWorkspaces });
     populateSessionMenu();
     void refreshSessionList();
@@ -2507,6 +2522,7 @@ async function closeWorkspace(path: string): Promise<void> {
       (a, b) => (b.lastActivity ?? b.mtime ?? 0) - (a.lastActivity ?? a.mtime ?? 0),
     )[0];
   openWorkspaces = remaining;
+  removeExpandedWorkspace(path);
   persistWebviewConfig({ openWorkspaces });
   // point the workspace state to the target first so intermediate UI updates
   // never re-open the workspace being closed
@@ -2686,55 +2702,72 @@ async function requestConfig(): Promise<void> {
 }
 
 function handleIdeResponse(res: IdeResponse): void {
-  if (res.ok && typeof res.data === "object" && res.data !== null) {
-    const cfg = res.data as Partial<UserConfig>;
-    if (cfg.theme && !forcedTheme) {
-      themePref = cfg.theme;
-      applyTheme(themePref);
+  if (!res.ok || typeof res.data !== "object" || res.data === null) return;
+  const cfg = res.data as Partial<UserConfig>;
+  const has = (key: keyof UserConfig): boolean =>
+    Object.prototype.hasOwnProperty.call(cfg, key);
+
+  if (has("theme") && cfg.theme && !forcedTheme) {
+    themePref = cfg.theme;
+    applyTheme(themePref);
+  }
+  // Config fields are applied only when present: non-config IDE responses
+  // (trust, sessions, workspace, history, children…) must never reset them.
+  let appearanceDirty = false;
+  if (has("palette")) {
+    palettePref = normalizePalette(cfg.palette);
+    appearanceDirty = true;
+  }
+  if (has("fontSans")) {
+    fontSansPref =
+      typeof cfg.fontSans === "string" && cfg.fontSans ? cfg.fontSans : undefined;
+    appearanceDirty = true;
+  }
+  if (has("fontMono")) {
+    fontMonoPref =
+      typeof cfg.fontMono === "string" && cfg.fontMono ? cfg.fontMono : undefined;
+    appearanceDirty = true;
+  }
+  if (has("fontSize")) {
+    fontSizePref = normalizeFontSize(cfg.fontSize);
+    appearanceDirty = true;
+  }
+  if (has("threadWidth")) {
+    threadWidthPref = normalizeThreadWidth(cfg.threadWidth);
+    applyThreadWidth();
+    appearanceDirty = true;
+  }
+  if (has("quickPhrases") || has("promptTemplates")) {
+    templates?.setConfig(
+      has("promptTemplates") ? cfg.promptTemplates : templates.getTemplates(),
+      has("quickPhrases") ? cfg.quickPhrases : templates.getQuickPhrases(),
+    );
+  }
+  if (appearanceDirty) {
+    applyAppearancePrefs();
+    updateAppearanceControls();
+  }
+
+  let uiStringsDirty = false;
+  if (has("timeFormat")) {
+    const next = cfg.timeFormat === "12" ? "12" : "24";
+    if (next !== timeFormatPref) {
+      timeFormatPref = next;
+      els.timeFormat.value = timeFormatPref;
+      refreshMessageTimestamps();
     }
-    // Only a config response carries appearance fields: other ide responses
-    // (trust, sessions, workspace…) must not reset them to defaults.
-    if (
-      "palette" in cfg ||
-      "fontSize" in cfg ||
-      "fontSans" in cfg ||
-      "fontMono" in cfg ||
-      "quickPhrases" in cfg ||
-      "promptTemplates" in cfg ||
-      "openWorkspaces" in cfg ||
-      "threadWidth" in cfg
-    ) {
-      if ("palette" in cfg) palettePref = normalizePalette(cfg.palette);
-      if ("fontSans" in cfg) {
-        fontSansPref =
-          typeof cfg.fontSans === "string" && cfg.fontSans ? cfg.fontSans : undefined;
-      }
-      if ("fontMono" in cfg) {
-        fontMonoPref =
-          typeof cfg.fontMono === "string" && cfg.fontMono ? cfg.fontMono : undefined;
-      }
-      if ("fontSize" in cfg) fontSizePref = normalizeFontSize(cfg.fontSize);
-      if ("threadWidth" in cfg) {
-        threadWidthPref = normalizeThreadWidth(cfg.threadWidth);
-        applyThreadWidth();
-      }
-      if ("quickPhrases" in cfg || "promptTemplates" in cfg) {
-        templates?.setConfig(
-          "promptTemplates" in cfg ? cfg.promptTemplates : templates.getTemplates(),
-          "quickPhrases" in cfg ? cfg.quickPhrases : templates.getQuickPhrases(),
-        );
-      }
-      applyAppearancePrefs();
-      updateAppearanceControls();
-    }
-    timeFormatPref = cfg.timeFormat === "12" ? "12" : "24";
-    els.timeFormat.value = timeFormatPref;
-    refreshMessageTimestamps();
+  }
+  if (has("locale")) {
     const loc = cfg.locale ?? null;
-    if (isLocaleId(loc)) setLocale(loc);
-    if (typeof cfg.historyLimit === "number" && cfg.historyLimit >= 1) {
-      historyLimit = Math.floor(cfg.historyLimit);
+    if (isLocaleId(loc) && loc !== currentLocale) {
+      setLocale(loc);
+      uiStringsDirty = true;
     }
+  }
+  if (has("historyLimit") && typeof cfg.historyLimit === "number" && cfg.historyLimit >= 1) {
+    historyLimit = Math.floor(cfg.historyLimit);
+  }
+  if (has("notifications")) {
     if (
       cfg.notifications === "desktop" ||
       cfg.notifications === "vscode" ||
@@ -2742,38 +2775,47 @@ function handleIdeResponse(res: IdeResponse): void {
     ) {
       notificationsDefault = cfg.notifications;
     }
+  }
+  if (has("statsBarPosition")) {
     const sbp = cfg.statsBarPosition;
     if (sbp === "above" || sbp === "below" || sbp === "topbar") {
       applyStatsBarPosition(sbp);
     }
-    if (typeof cfg.statsBarCompact === "boolean") {
-      applyStatsBarCompact(cfg.statsBarCompact);
-    }
-    if (typeof cfg.agenticThinking === "boolean") {
-      applyAgenticThinkingPreference(cfg.agenticThinking);
-    }
-    if (typeof cfg.allowRemoteNpmUpdates === "boolean") {
-      allowRemoteNpmUpdates = cfg.allowRemoteNpmUpdates;
-      els.allowRemoteNpmUpdates.checked = allowRemoteNpmUpdates;
-    }
-    if (typeof cfg.dangerouslyAllowAllNpmScripts === "boolean") {
-      dangerouslyAllowAllNpmScripts = cfg.dangerouslyAllowAllNpmScripts;
-      els.allowNpmInstallScripts.checked = dangerouslyAllowAllNpmScripts;
-    }
-    if (Object.prototype.hasOwnProperty.call(cfg, "hiddenStatusKeys")) {
-      hiddenStatusKeys = normalizeHiddenStatusKeys(cfg.hiddenStatusKeys);
-      renderStatusSlots();
-    }
-    if (Object.prototype.hasOwnProperty.call(cfg, "openWorkspaces")) {
-      openWorkspaces = normalizeWorkspaceList(cfg.openWorkspaces);
-    }
-    if (Object.prototype.hasOwnProperty.call(cfg, "speechToText")) {
-      applySpeechConfig(cfg.speechToText);
-    }
-    applyUiStrings();
   }
+  if (has("statsBarCompact") && typeof cfg.statsBarCompact === "boolean") {
+    applyStatsBarCompact(cfg.statsBarCompact);
+  }
+  if (has("agenticThinking") && typeof cfg.agenticThinking === "boolean") {
+    applyAgenticThinkingPreference(cfg.agenticThinking);
+  }
+  if (has("allowRemoteNpmUpdates") && typeof cfg.allowRemoteNpmUpdates === "boolean") {
+    allowRemoteNpmUpdates = cfg.allowRemoteNpmUpdates;
+    els.allowRemoteNpmUpdates.checked = allowRemoteNpmUpdates;
+  }
+  if (
+    has("dangerouslyAllowAllNpmScripts") &&
+    typeof cfg.dangerouslyAllowAllNpmScripts === "boolean"
+  ) {
+    dangerouslyAllowAllNpmScripts = cfg.dangerouslyAllowAllNpmScripts;
+    els.allowNpmInstallScripts.checked = dangerouslyAllowAllNpmScripts;
+  }
+  if (has("browserToolPermissions")) {
+    browserPersistentPermissions = normalizeBrowserPersistentPermissions(
+      cfg.browserToolPermissions,
+    );
+  }
+  if (has("hiddenStatusKeys")) {
+    hiddenStatusKeys = normalizeHiddenStatusKeys(cfg.hiddenStatusKeys);
+    renderStatusSlots();
+  }
+  if (has("openWorkspaces")) {
+    openWorkspaces = normalizeWorkspaceList(cfg.openWorkspaces);
+  }
+  if (has("speechToText")) {
+    applySpeechConfig(cfg.speechToText);
+  }
+  if (uiStringsDirty) applyUiStrings();
 }
-
 // --- settings (gear) → modal dialog -----------------------------------------
 
 // version row: the source depends on the runtime — in the IDE webview it is
@@ -3488,11 +3530,7 @@ els.sidebarSessions.addEventListener("click", (e) => {
   }
   if (action?.dataset.action === "close-group") {
     const group = action.dataset.group ?? "";
-    if (group) {
-      expandedGroups.delete(group);
-      saveExpandedGroups();
-      void closeWorkspace(group);
-    }
+    if (group) void closeWorkspace(group);
     return;
   }
   const item = target.closest<HTMLElement>(".session-item");
@@ -3705,6 +3743,7 @@ async function renameSessionFlow(path: string): Promise<void> {
 
 async function deleteSessionFlow(path: string): Promise<void> {
   const s = sessions.find((x) => x.path === path);
+  const reopenMenu = !els.sessionMenu.hidden;
   const isCurrent = path === currentSessionPath;
   const label = s ? sessionLabel(s) : t("newSession");
   const ok = await showConfirm(
@@ -3740,7 +3779,7 @@ async function deleteSessionFlow(path: string): Promise<void> {
     }
     await refreshSessions();
     historyLoaded = true;
-    els.sessionMenu.hidden = false; // show the updated list after the loader
+    if (reopenMenu) els.sessionMenu.hidden = false; // show the updated list after the loader
   } finally {
     finishSessionTransition(historyLoaded);
   }
@@ -3805,6 +3844,9 @@ async function startNewSession(): Promise<void> {
         updateSendButton();
       } else finishSessionTransition(historyLoaded);
       sessionRecovery.start();
+    } else {
+      switchingSession = false;
+      updateSendButton();
     }
   }
 }
@@ -5065,6 +5107,7 @@ function scrollToSearchTarget(el: HTMLElement): void {
 }
 
 async function ensureHistoryIndexLoaded(path: string, index: number): Promise<void> {
+  if (historyWindowRebuildBlocked()) return;
   let guard = 0;
   while (
     historyWindow &&
@@ -5076,6 +5119,7 @@ async function ensureHistoryIndexLoaded(path: string, index: number): Promise<vo
     const needed = historyWindow.start - index;
     const limit = Math.min(1000, Math.max(historyLimit, needed + 20));
     const older = await fetchHistoryWindow(path, before, limit);
+    if (historyWindowRebuildBlocked()) return;
     if (!older || !historyWindow || historyWindow.path !== path) return;
     if (older.signature !== historyWindow.signature) return;
     const scroller = els.messages;
@@ -6021,7 +6065,12 @@ function scrollToUserMessage(el: HTMLElement): void {
   window.setTimeout(() => el.classList.remove("user-rail-flash"), 1200);
 }
 
+function historyWindowRebuildBlocked(): boolean {
+  return working || compacting;
+}
+
 async function handleUserRailJump(index: number, domFallback: boolean): Promise<void> {
+  if (historyWindowRebuildBlocked()) return;
   if (domFallback) {
     const domEls = Array.from(els.thread.querySelectorAll<HTMLElement>(".msg.user"));
     const target = domEls[index];
@@ -6041,6 +6090,7 @@ async function handleUserRailJump(index: number, domFallback: boolean): Promise<
     const needed = historyWindow.start - index;
     const limit = Math.min(1000, Math.max(historyLimit, needed + 20));
     const older = await fetchHistoryWindow(path, before, limit);
+    if (historyWindowRebuildBlocked()) return;
     if (!older || !historyWindow || historyWindow.path !== path) return;
     if (older.signature !== historyWindow.signature) return;
     const scroller = els.messages;
@@ -6075,9 +6125,11 @@ async function handleUserRailJump(index: number, domFallback: boolean): Promise<
 }
 
 async function loadOlderHistory(): Promise<void> {
+  if (historyWindowRebuildBlocked()) return;
   if (!historyWindow || historyWindow.start <= 0) return;
   const before = historyWindow.total - historyWindow.start;
   const older = await fetchHistoryWindow(historyWindow.path, before);
+  if (historyWindowRebuildBlocked()) return;
   if (!older || !historyWindow) return;
   if (older.signature !== historyWindow.signature) return;
   const merged: HistoryWindowState = {
@@ -12607,6 +12659,12 @@ async function runSessionMutation(
     }
   } finally {
     if (isCurrentSession(epoch)) finishSessionTransition(historyLoaded);
+    else {
+      // A restart/reconnect invalidated the epoch mid-transition: never leave
+      // the composer permanently locked behind switchingSession.
+      switchingSession = false;
+      updateSendButton();
+    }
   }
 }
 
@@ -14056,7 +14114,7 @@ els.newChat.addEventListener("click", () => {
   if (runtime.isIDE) {
     void ideRequest({ type: "openNewChat" });
   } else {
-    window.open(location.origin + "/?new=1", "_blank");
+    window.open(pageUrlForNewSession(location.href), "_blank");
   }
 });
 // --- full reload: restart the pi process + reload the webview page -----------

@@ -76,3 +76,12 @@ test("new browser tabs retain their opaque launch context", () => {
   assert.equal(result.searchParams.get("session"), null);
   assert.equal(result.searchParams.get("sessionId"), null);
 });
+
+test("opening a new chat tab keeps the remote launch token", () => {
+  const result = new URL(
+    pageUrlForNewSession("http://192.168.1.10:8900/?token=secret&s=old&new=1"),
+  );
+  assert.equal(result.searchParams.get("token"), "secret");
+  assert.equal(result.searchParams.get("new"), "1");
+  assert.equal(result.searchParams.get("s"), null);
+});

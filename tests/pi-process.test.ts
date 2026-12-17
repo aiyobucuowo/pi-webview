@@ -234,3 +234,14 @@ test("slow failed boots still exhaust the crash retry budget", (context) => {
   assert.equal(h.exits.length, 1);
   assert.equal(h.pi.running, false);
 });
+
+test("queued RPC frames are flushed to the replacement pi process", (context) => {
+  const h = harness(context);
+  h.pi.start();
+  h.children[0]!.emit("exit", 1, null);
+  h.pi.send({ type: "get_state", id: "queued-frame" });
+  context.mock.timers.tick(1_000);
+  assert.equal(h.invocations.length, 2);
+  const sent = h.children[1]!.stdin.read().toString();
+  assert.match(sent, /queued-frame/);
+});

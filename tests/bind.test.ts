@@ -6,6 +6,7 @@ import {
   bindHosts,
   bindingIncludes,
   effectiveClientAddress,
+  isDirectLocalRequest,
   isLoopbackAddress,
   normalizeBindIp,
   websocketProtocol,
@@ -58,4 +59,12 @@ test("forwarded HTTPS is trusted only from a loopback proxy", () => {
   assert.equal(websocketProtocol("127.0.0.1", "http"), "ws");
   assert.equal(websocketProtocol("192.168.1.10", "https"), "ws");
   assert.equal(websocketProtocol(undefined, undefined), "ws");
+});
+
+test("config local exemption rejects proxied/forwarded requests", () => {
+  assert.equal(isDirectLocalRequest("127.0.0.1:8900", "127.0.0.1", false), true);
+  assert.equal(isDirectLocalRequest("localhost:8900", "::ffff:127.0.0.1", false), true);
+  assert.equal(isDirectLocalRequest("127.0.0.1:8900", "127.0.0.1", true), false);
+  assert.equal(isDirectLocalRequest("evil.example:8900", "127.0.0.1", false), false);
+  assert.equal(isDirectLocalRequest("127.0.0.1:8900", "192.168.1.10", false), false);
 });
