@@ -304,6 +304,8 @@ import {
   type SpeechModelAvailability,
 } from "./speech-to-text.ts";
 import {
+  forkIcon,
+  treeIcon,
   trustIcon,
   sendIcon,
   microphoneIcon,
@@ -352,6 +354,8 @@ const els = {
   sidebarResizer: document.getElementById("sidebar-resizer") as HTMLDivElement,
   loadOlder: document.getElementById("load-older") as HTMLButtonElement,
   filesBtn: document.getElementById("btn-files") as HTMLButtonElement,
+  treeBtn: document.getElementById("btn-tree") as HTMLButtonElement,
+  sidebarClone: document.getElementById("sidebar-clone") as HTMLButtonElement,
   sidebarWorkspace: document.getElementById("sidebar-workspace") as HTMLButtonElement,
   sidebarWorkspaceIcon: document.getElementById(
     "sidebar-workspace-icon",
@@ -2240,6 +2244,10 @@ function applyUiStrings(): void {
   els.loadOlder.textContent = t("loadOlderMessages");
   els.filesBtn.innerHTML = folderIcon();
   els.filesBtn.title = t("filePanelTitle");
+  els.treeBtn.innerHTML = treeIcon();
+  els.treeBtn.title = t("treeButton");
+  els.sidebarClone.innerHTML = copyIcon();
+  els.sidebarClone.title = t("cloneSession");
   filePanel?.refreshLabels();
   templates?.refreshLabels();
   fileTabs?.refreshLabels();
@@ -3405,6 +3413,14 @@ els.sidebarSessions.addEventListener("pointerover", (e) => {
   const item = (e.target as HTMLElement).closest<HTMLElement>(".session-item[data-path]");
   const path = item?.dataset.path;
   if (path) void prefetchSessionWindow(path);
+});
+
+els.treeBtn.addEventListener("click", () => {
+  void openTreeViewer();
+});
+
+els.sidebarClone.addEventListener("click", () => {
+  void runSessionMutation(rpc.clone(), "cloneCancelled");
 });
 
 els.sidebarWorkspace.addEventListener("click", () => {
@@ -4901,6 +4917,7 @@ function tryRestoreThreadFromCache(path: string): boolean {
     return role === "user" || role === "assistant" || role === "custom";
   });
   updateLoadOlderButton();
+  decorateUserMessageActions();
   cancelPendingFollow();
   autoFollowSuppressedUntil = performance.now() + 800;
   els.messages.scrollTop = entry.scrollTop;
@@ -5002,6 +5019,7 @@ function renderWindowHistory(
   renderedWindowKey = historyWindowKey(win);
   renderedState = { win, key: renderedWindowKey };
   updateLoadOlderButton();
+  decorateUserMessageActions();
 }
 
 // Full-session user message index (from the bridge) for the right-side rail.
@@ -5009,7 +5027,7 @@ interface UserMessageIndexState {
   path: string;
   signature: string;
   total: number;
-  items: Array<{ index: number; text: string }>;
+  items: Array<{ index: number; text: string; entryId?: string }>;
 }
 let userMessageIndex: UserMessageIndexState | null = null;
 let userIndexRefreshTimer: number | null = null;
@@ -5047,6 +5065,7 @@ async function refreshUserMessageIndex(): Promise<void> {
   const path = currentSessionPath;
   if (!path) {
     userMessageIndex = null;
+    decorateUserMessageActions();
     userRail?.refresh();
     return;
   }
@@ -5059,11 +5078,12 @@ async function refreshUserMessageIndex(): Promise<void> {
       items?: unknown;
     };
     const items = Array.isArray(data.items)
-      ? (data.items as Array<{ index?: unknown; text?: unknown }>)
+      ? (data.items as Array<{ index?: unknown; text?: unknown; entryId?: unknown }>)
           .filter((it) => typeof it?.index === "number")
           .map((it) => ({
             index: it.index as number,
             text: typeof it.text === "string" ? it.text : "",
+            ...(typeof it.entryId === "string" ? { entryId: it.entryId } : {}),
           }))
       : [];
     userMessageIndex = {
@@ -5075,7 +5095,53 @@ async function refreshUserMessageIndex(): Promise<void> {
   } else {
     userMessageIndex = null;
   }
+  decorateUserMessageActions();
   userRail?.refresh();
+}
+
+function forkFromEntry(entryId: string): void {
+  if (!entryId) {
+    void openForkPicker();
+    return;
+  }
+  void runSessionMutation(rpc.fork(entryId), "forkCancelled", { prefillText: true });
+}
+
+/** Adds a fork icon under every user message of the rendered thread. */
+function decorateUserMessageActions(): void {
+  const domEls = Array.from(els.thread.querySelectorAll<HTMLElement>(".msg.user"));
+  if (domEls.length === 0) return;
+  const fallback = isUserRailDomFallback();
+  const items = fallback ? [] : (userMessageIndex?.items ?? []);
+  const win = historyWindow;
+  const offset = win ? items.filter((it) => it.index < win.start).length : 0;
+  domEls.forEach((el, i) => {
+    let actions = el.querySelector<HTMLElement>(":scope > .msg-actions");
+    if (!actions) {
+      actions = document.createElement("div");
+      actions.className = "msg-actions";
+      const fork = document.createElement("button");
+      fork.type = "button";
+      fork.className = "msg-action-btn msg-fork-btn";
+      fork.innerHTML = forkIcon();
+      fork.title = t("forkFromMessage");
+      fork.setAttribute("aria-label", fork.title);
+      fork.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const entryId = fork.dataset.entryId ?? "";
+        if (entryId) forkFromEntry(entryId);
+        else void openForkPicker();
+      });
+      actions.appendChild(fork);
+      el.appendChild(actions);
+    }
+    const fork = actions.querySelector<HTMLButtonElement>(".msg-fork-btn");
+    if (!fork) return;
+    const item = fallback ? undefined : items[offset + i];
+    if (item?.entryId) fork.dataset.entryId = item.entryId;
+    else delete fork.dataset.entryId;
+  });
 }
 
 function scheduleUserIndexRefresh(): void {
@@ -7150,6 +7216,15 @@ function handleExtensionUiRequest(evt: RpcEvent): void {
       disarmWaitingResponse();
       const msg = (evt.message as string | undefined) ?? (evt.title as string) ?? "";
       const notifyType = evt.notifyType as string | undefined;
+      if (msg.startsWith("piw-tree-goto:")) {
+        const pending = treeGotoPending;
+        if (pending) {
+          clearTimeout(pending.timer);
+          treeGotoPending = null;
+          pending.resolve(msg === "piw-tree-goto: ok");
+        }
+        return;
+      }
       if (msg && isReleaseReminderMessage(msg)) addReleaseReminderCard(msg);
       else if (msg && notifyType === "warning") addSystemBox("warn", msg);
       else if (msg && notifyType === "error") addSystemBox("error", msg);
@@ -11713,7 +11788,10 @@ async function openForkPicker(): Promise<void> {
     t("forkPickTitle"),
     messages.map((m) => ({
       title: String(m.text ?? "").replace(/\s+/g, " ").trim() || "(empty)",
-      onSelect: () => void runSessionMutation(rpc.fork(String(m.entryId)), "forkCancelled"),
+      onSelect: () =>
+        void runSessionMutation(rpc.fork(String(m.entryId)), "forkCancelled", {
+          prefillText: true,
+        }),
     })),
     t("forkPickNote"),
   );
@@ -11722,6 +11800,7 @@ async function openForkPicker(): Promise<void> {
 async function runSessionMutation(
   command: RpcCommandLike,
   cancelledKey: string,
+  options: { prefillText?: boolean } = {},
 ): Promise<void> {
   if (!beginSessionTransition(SESSION_SWITCH_TIMEOUT_MS + LOADING_MAX_MS)) return;
   const epoch = sessionEpoch;
@@ -11736,6 +11815,9 @@ async function runSessionMutation(
       else appendSystemBox("error", String(res.error ?? t("sessionSwitchUnknownError")));
       return;
     }
+    const forkText = options.prefillText
+      ? (res.data as { text?: unknown } | undefined)?.text
+      : undefined;
     stashCurrentThread();
     currentSessionPath = null;
     refreshSessionNotificationOverride();
@@ -11747,6 +11829,13 @@ async function runSessionMutation(
     updateLoadOlderButton();
     sessionHasMessages = false;
     historyLoaded = await refreshSessions(true);
+    if (typeof forkText === "string" && forkText.trim()) {
+      // like pi's TUI: the forked prompt is restored into the composer
+      els.input.value = forkText;
+      autogrowInput();
+      els.input.focus();
+      els.input.setSelectionRange(forkText.length, forkText.length);
+    }
   } finally {
     if (isCurrentSession(epoch)) finishSessionTransition(historyLoaded);
   }
@@ -11757,11 +11846,87 @@ interface SessionTreeNode {
     id?: string;
     parentId?: string | null;
     type?: string;
-    message?: { role?: string; content?: unknown };
+    timestamp?: string;
+    message?: { role?: string; content?: unknown; toolName?: string };
     summary?: string;
+    provider?: string;
+    modelId?: string;
+    thinkingLevel?: string;
+    customType?: string;
   };
   children?: SessionTreeNode[];
   label?: string;
+}
+
+let treeGotoPending: { resolve: (ok: boolean) => void; timer: number } | null = null;
+
+async function navigateTreeTo(entryId: string): Promise<boolean> {
+  if (!entryId) return false;
+  if (working || compacting || switchingSession) {
+    addSystemBox("warn", t("treeNavigateBusy"));
+    return false;
+  }
+  const done = new Promise<boolean>((resolve) => {
+    const timer = window.setTimeout(() => {
+      if (treeGotoPending) {
+        treeGotoPending = null;
+        resolve(false);
+      }
+    }, 20000);
+    treeGotoPending = { resolve, timer };
+  });
+  const res = await rpcRequest({
+    type: "prompt",
+    message: `/piw-tree-goto ${entryId}`,
+  });
+  if (!res.success) {
+    if (treeGotoPending) {
+      clearTimeout(treeGotoPending.timer);
+      treeGotoPending = null;
+    }
+    appendSystemBox("error", String(res.error ?? t("treeNavigateFailed")));
+    return false;
+  }
+  const ok = await done;
+  if (!ok) {
+    appendSystemBox("warn", t("treeNavigateFailed"));
+    return false;
+  }
+  threadDomCache.delete(currentSessionPath ?? "");
+  renderedWindowKey = null;
+  await refreshSessions(true);
+  return true;
+}
+
+function treeEntryPreview(entry: NonNullable<SessionTreeNode["entry"]>): {
+  badge: string;
+  text: string;
+} {
+  const type = entry.type ?? "entry";
+  if (type === "message") {
+    const role = entry.message?.role ?? "message";
+    let raw = "";
+    try {
+      raw = contentToText(entry.message?.content ?? "");
+    } catch {
+      raw = "";
+    }
+    const text = raw.replace(/\s+/g, " ").trim();
+    return { badge: role, text: text.slice(0, 150) };
+  }
+  if (type === "compaction") {
+    return { badge: type, text: String(entry.summary ?? "").replace(/\s+/g, " ").slice(0, 150) };
+  }
+  if (type === "model_change") {
+    return { badge: type, text: [entry.provider, entry.modelId].filter(Boolean).join(" / ") };
+  }
+  if (type === "thinking_level_change") {
+    return { badge: type, text: String(entry.thinkingLevel ?? "") };
+  }
+  if (type === "custom" || type === "custom_message") {
+    return { badge: entry.customType ?? type, text: "" };
+  }
+  return { badge: type, text: "" };
 }
 
 async function openTreeViewer(): Promise<void> {
@@ -11791,29 +11956,104 @@ async function openTreeViewer(): Promise<void> {
     active.add(cursor);
     cursor = parentById.get(cursor) ?? null;
   }
-  const rows: CommandModalItem[] = [];
+  const leafId = typeof data?.leafId === "string" ? data.leafId : "";
+
+  const backdrop = document.createElement("div");
+  backdrop.className = "modal-backdrop";
+  const card = document.createElement("div");
+  card.className = "modal tree-dialog";
+  const head = document.createElement("div");
+  head.className = "modal-head";
+  const title = document.createElement("span");
+  title.className = "modal-title";
+  title.textContent = t("treeViewerTitle");
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "icon-btn";
+  closeBtn.textContent = "✕";
+  closeBtn.title = t("close");
+  head.append(title, closeBtn);
+  const note = document.createElement("div");
+  note.className = "settings-note tree-note";
+  note.textContent = t("treeViewerNote");
+  const list = document.createElement("div");
+  list.className = "tree-list";
+  const close = (): void => {
+    backdrop.remove();
+    document.removeEventListener("keydown", onKey, true);
+  };
+  const onKey = (event: KeyboardEvent): void => {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      close();
+    }
+  };
+  closeBtn.addEventListener("click", close);
+  backdrop.addEventListener("click", (event) => {
+    if (event.target === backdrop) close();
+  });
+  document.addEventListener("keydown", onKey, true);
+  card.append(head, note, list);
+  backdrop.appendChild(card);
+  document.body.appendChild(backdrop);
+
   const walk = (nodes: SessionTreeNode[], depth: number): void => {
     for (const node of nodes) {
       const entry = node.entry ?? {};
-      const role = entry.message?.role ?? entry.type ?? "?";
-      let text = "";
-      if (entry.type === "message" && entry.message) {
-        text = contentToText(entry.message.content).replace(/\s+/g, " ").trim();
-      } else if (entry.type === "compaction") {
-        text = String(entry.summary ?? "");
-      }
-      const label = node.label ? `[${node.label}] ` : "";
       const id = entry.id ?? "";
       const isActive = !!id && active.has(id);
-      rows.push({
-        title: `${"  ".repeat(depth)}${isActive ? "● " : "○ "}${label}${role}${text ? ` — ${text.slice(0, 90)}` : ""}`,
-        onSelect: () => {},
+      const isLeaf = !!id && id === leafId;
+      const preview = treeEntryPreview(entry);
+      const row = document.createElement("div");
+      row.className = "tree-row";
+      row.classList.toggle("active", isActive);
+      row.classList.toggle("leaf", isLeaf);
+      row.style.paddingLeft = `${8 + depth * 14}px`;
+      const main = document.createElement("button");
+      main.type = "button";
+      main.className = "tree-row-main";
+      main.title = id;
+      const marker = document.createElement("span");
+      marker.className = "tree-row-marker";
+      marker.textContent = isLeaf ? "◉" : isActive ? "●" : "○";
+      main.appendChild(marker);
+      if (node.label) {
+        const label = document.createElement("span");
+        label.className = "tree-row-label";
+        label.textContent = node.label;
+        main.appendChild(label);
+      }
+      const badge = document.createElement("span");
+      badge.className = "tree-row-badge";
+      badge.textContent = preview.badge;
+      const text = document.createElement("span");
+      text.className = "tree-row-text";
+      text.textContent = preview.text;
+      main.append(badge, text);
+      main.addEventListener("click", () => {
+        close();
+        void navigateTreeTo(id);
       });
+      row.appendChild(main);
+      if (preview.badge === "user" && id) {
+        const fork = document.createElement("button");
+        fork.type = "button";
+        fork.className = "tree-row-fork";
+        fork.innerHTML = forkIcon();
+        fork.title = t("forkHere");
+        fork.setAttribute("aria-label", fork.title);
+        fork.addEventListener("click", (event) => {
+          event.stopPropagation();
+          close();
+          forkFromEntry(id);
+        });
+        row.appendChild(fork);
+      }
+      list.appendChild(row);
       if (node.children?.length) walk(node.children, depth + 1);
     }
   };
   walk(roots, 0);
-  showCommandListModal(t("treeViewerTitle"), rows, t("treeViewerNote"));
 }
 
 async function showSessionInfo(): Promise<void> {
@@ -13419,6 +13659,11 @@ userRail = initUserRail({
   t,
   getState: currentUserRailState,
   onJump: (index, dom) => void handleUserRailJump(index, dom),
+  onFork: (index) => {
+    const item = userMessageIndex?.items.find((it) => it.index === index);
+    if (item?.entryId) forkFromEntry(item.entryId);
+    else void openForkPicker();
+  },
   isDomFallback: isUserRailDomFallback,
 });
 new MutationObserver(() => scheduleUserIndexRefresh()).observe(els.thread, {

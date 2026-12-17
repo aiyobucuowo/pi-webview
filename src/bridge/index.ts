@@ -587,6 +587,16 @@ function main(): void {
     // one fallback per launch cycle when the saved model no longer exists
     const modelFallback = new ModelConfigFallback();
     let lastPiCommandLine = "";
+    const helperExtensionArgs = (): string[] => {
+      const base = dirname(process.argv[1] ?? "");
+      const candidates = [
+        join(base, "pi-helper-extension.mjs"),
+        join(base, "..", "src", "bridge", "pi-helper-extension.mjs"),
+        join(base, "..", "..", "src", "bridge", "pi-helper-extension.mjs"),
+      ];
+      const found = candidates.find((candidate) => existsSync(candidate));
+      return found ? ["--extension", found] : [];
+    };
     const makePi = (
       cwd: string,
       sessionPath?: string,
@@ -596,6 +606,7 @@ function main(): void {
       const modelArgs =
         modelArgsOverride ?? (sessionPath ? sessionModelArgs(sessionPath) : []);
       const args = [
+        ...helperExtensionArgs(),
         ...opts.piArgs,
         ...(sessionPath ? ["--session", sessionPath] : []),
         ...modelArgs,

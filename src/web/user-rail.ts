@@ -17,6 +17,7 @@ export interface UserRailDeps {
   t: (key: string) => string;
   getState: () => UserRailState;
   onJump: (index: number, dom: boolean) => void;
+  onFork: (index: number) => void;
   isDomFallback: () => boolean;
 }
 
@@ -57,6 +58,8 @@ export function initUserRail(deps: UserRailDeps): UserRailController {
     head.textContent = deps.t("userRailTitle");
     popoverEl!.appendChild(head);
     entries.forEach((entry, ordinal) => {
+      const row = document.createElement("div");
+      row.className = "user-rail-item-row";
       const item = document.createElement("button");
       item.type = "button";
       item.className = "user-rail-item";
@@ -75,8 +78,19 @@ export function initUserRail(deps: UserRailDeps): UserRailController {
       item.addEventListener("mouseenter", () => {
         for (const other of entries) other.tick.classList.toggle("active", other === entry);
       });
+      const fork = document.createElement("button");
+      fork.type = "button";
+      fork.className = "user-rail-fork";
+      fork.title = deps.t("forkFromMessage");
+      fork.setAttribute("aria-label", fork.title);
+      fork.textContent = "⑂";
+      fork.addEventListener("click", (event) => {
+        event.stopPropagation();
+        deps.onFork(entry.index);
+      });
+      row.append(item, fork);
       entry.tick.dataset.popoverItem = String(ordinal);
-      popoverEl!.appendChild(item);
+      popoverEl!.appendChild(row);
     });
   }
 

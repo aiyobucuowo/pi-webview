@@ -142,7 +142,7 @@
     "folderUnavailable": "The folder does not exist, is not a directory, or cannot be accessed.",
     "goToFolder": "Go",
     "forkConfirm": "Fork this session into the current directory?",
-    "forkHere": "Fork into the new folder",
+    "forkHere": "Fork from here",
     "forkInCurrentWorkspace": "Fork into the current workspace",
     "historyHint": "↑/↓ history",
     "historyLimit": "History (messages)",
@@ -481,7 +481,7 @@
     "forkCancelled": "Fork canceled by an extension.",
     "cloneCancelled": "Clone canceled by an extension.",
     "treeViewerTitle": "Session tree",
-    "treeViewerNote": "Read-only view: tree navigation is available in the pi terminal for now. The highlighted path is the active branch.",
+    "treeViewerNote": "Click an entry to move the conversation to that point (the abandoned branch stays in the tree). Fork creates a new session from a user message.",
     "treeEmpty": "The session tree is empty.",
     "sessionInfoTitle": "Session info",
     "exportDone": "Session exported to: {path}",
@@ -493,6 +493,11 @@
     "thinkingLevelInvalid": "Invalid thinking level. Available: {levels}",
     "thinkingLevelSet": "Thinking level: {level}",
     "settingsThreadWidth": "Conversation width (rem)",
-    "userRailTitle": "My messages"
+    "userRailTitle": "My messages",
+    "forkFromMessage": "Fork a new session from this message",
+    "treeButton": "Session tree",
+    "cloneSession": "Clone current session",
+    "treeNavigateBusy": "Finish the current task before navigating the session tree.",
+    "treeNavigateFailed": "Tree navigation failed or was cancelled."
   }
 }

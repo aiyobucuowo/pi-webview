@@ -141,7 +141,7 @@
     "folderUnavailable": "La cartella non esiste, non è una directory o non è accessibile.",
     "goToFolder": "Vai",
     "forkConfirm": "Fork questa sessione nella cartella corrente?",
-    "forkHere": "Fork nella nuova cartella",
+    "forkHere": "Fork da qui",
     "forkInCurrentWorkspace": "Fork nel workspace corrente",
     "historyHint": "↑/↓ cronologia",
     "historyLimit": "Storico (messaggi)",
@@ -480,7 +480,7 @@
     "forkCancelled": "Fork annullato da un'estensione.",
     "cloneCancelled": "Clone annullato da un'estensione.",
     "treeViewerTitle": "Albero della sessione",
-    "treeViewerNote": "Vista in sola lettura: la navigazione dell'albero per ora è nel terminale pi. Il percorso evidenziato è il ramo attivo.",
+    "treeViewerNote": "Clicca una voce per spostare la conversazione lì (il ramo abbandonato resta nell'albero). Fork crea una nuova sessione da un messaggio utente.",
     "treeEmpty": "L'albero della sessione è vuoto.",
     "sessionInfoTitle": "Info sessione",
     "exportDone": "Sessione esportata in: {path}",
@@ -492,6 +492,11 @@
     "thinkingLevelInvalid": "Livello di pensiero non valido. Disponibili: {levels}",
     "thinkingLevelSet": "Livello di pensiero: {level}",
     "settingsThreadWidth": "Larghezza conversazione (rem)",
-    "userRailTitle": "I miei messaggi"
+    "userRailTitle": "I miei messaggi",
+    "forkFromMessage": "Crea una nuova sessione da questo messaggio",
+    "treeButton": "Albero sessione",
+    "cloneSession": "Clona la sessione corrente",
+    "treeNavigateBusy": "Completa l'attività corrente prima di navigare l'albero della sessione.",
+    "treeNavigateFailed": "Navigazione dell'albero fallita o annullata."
   }
 }

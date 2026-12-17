@@ -37,6 +37,22 @@ export function agenticMetricIcon(metric: string): string {
   return `<svg viewBox="0 0 24 24" fill="currentColor" width="12" height="12" aria-hidden="true">${path}</svg>`;
 }
 
+// Material "call_split" (fork from message)
+const FORK =
+  '<path d="M14 4l2.29 2.29-2.88 2.88 1.42 1.42 2.88-2.88L20 10V4h-6zm-4 0H4v6l2.29-2.29 4.71 4.7V20h2v-8.41l-5.29-5.3z"/>';
+
+export function forkIcon(): string {
+  return `<svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14" aria-hidden="true">${FORK}</svg>`;
+}
+
+// Material "account_tree" (session tree)
+const TREE =
+  '<path d="M22 11V3h-7v3H9V3H2v8h7V8h2v10h4v3h7v-8h-7v3h-2V8h2v3z"/>';
+
+export function treeIcon(): string {
+  return `<svg viewBox="0 0 24 24" fill="currentColor" width="15" height="15" aria-hidden="true">${TREE}</svg>`;
+}
+
 // Material "arrow_upward" (send)
 const SEND = '<path d="M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8-8 8z"/>';
 

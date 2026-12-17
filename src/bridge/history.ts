@@ -14,6 +14,9 @@ interface PiSessionManagerLike {
   getEntries(): unknown[];
   getLeafId(): string | null;
   buildSessionContext(): { messages: unknown[] };
+  buildSessionProjection?(): {
+    entries?: Array<{ sourceEntry?: { id?: string }; messages?: unknown[] }>;
+  };
 }
 
 interface PiSdk {
@@ -112,6 +115,7 @@ interface CachedHistory {
   messages: unknown[];
   entries: unknown[];
   leafId: string | null;
+  entryIds: Array<string | undefined>;
 }
 
 const historyCache = new Map<string, CachedHistory>();
@@ -158,11 +162,33 @@ async function loadHistory(path: string): Promise<CachedHistory | null> {
     const context = manager.buildSessionContext();
     const messages = Array.isArray(context.messages) ? context.messages : [];
     const entries = manager.getEntries().map((entry) => compactHistoryEntry(entry));
+    // Map each projected context message to its source session entry id, so the
+    // UI can fork/navigate tree entries for messages that are already loaded.
+    let entryIds: Array<string | undefined> = [];
+    try {
+      const projection = manager.buildSessionProjection?.();
+      if (Array.isArray(projection?.entries)) {
+        for (const projected of projection.entries) {
+          const id =
+            typeof projected?.sourceEntry?.id === "string"
+              ? projected.sourceEntry.id
+              : undefined;
+          const count = Array.isArray(projected?.messages)
+            ? projected.messages.length
+            : 0;
+          for (let index = 0; index < count; index += 1) entryIds.push(id);
+        }
+      }
+    } catch {
+      entryIds = [];
+    }
+    if (entryIds.length !== messages.length) entryIds = [];
     const entry: CachedHistory = {
       signature,
       messages,
       entries,
       leafId: manager.getLeafId(),
+      entryIds,
     };
     historyCache.delete(path);
     historyCache.set(path, entry);
@@ -180,7 +206,7 @@ async function loadHistory(path: string): Promise<CachedHistory | null> {
 export interface SessionUserMessages {
   signature: string;
   total: number;
-  items: Array<{ index: number; text: string }>;
+  items: Array<{ index: number; text: string; entryId?: string }>;
 }
 
 function userMessageText(message: unknown): string {
@@ -205,11 +231,12 @@ export async function readSessionUserMessages(
   if (!path || !path.endsWith(".jsonl")) return null;
   const history = await loadHistory(path);
   if (!history) return null;
-  const items: Array<{ index: number; text: string }> = [];
+  const items: Array<{ index: number; text: string; entryId?: string }> = [];
   history.messages.forEach((message, index) => {
     if ((message as { role?: unknown })?.role !== "user") return;
     const text = userMessageText(message).replace(/\s+/g, " ").trim().slice(0, 300);
-    items.push({ index, text });
+    const entryId = history.entryIds[index];
+    items.push({ index, text, ...(entryId ? { entryId } : {}) });
   });
   return {
     signature: history.signature,

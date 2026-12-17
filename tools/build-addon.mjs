@@ -52,5 +52,9 @@ chmodSync("packages/pi-webview/dist/piw-public.js", 0o755);
 
 rmSync("packages/pi-webview/dist/web", { recursive: true, force: true });
 cpSync("dist/web", "packages/pi-webview/dist/web", { recursive: true });
+cpSync(
+  "src/bridge/pi-helper-extension.mjs",
+  "packages/pi-webview/dist/pi-helper-extension.mjs",
+);
 
 console.log("✓ package assemblato → packages/pi-webview/");

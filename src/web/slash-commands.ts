@@ -15,7 +15,7 @@ export function normalizeExtensionCommands(commands: RpcSlashCommand[]): SlashCo
   for (const command of commands) {
     if (command.source !== "extension" || typeof command.name !== "string") continue;
     const name = command.name.replace(/^\/+/, "").trim();
-    if (!name) continue;
+    if (!name || name.startsWith("piw-")) continue;
     const key = name.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
