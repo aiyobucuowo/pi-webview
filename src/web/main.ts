@@ -51,7 +51,11 @@ import {
 } from "../ide/browser-tools.ts";
 import { samePath } from "../ide/paths.ts";
 import { randomId } from "../shared/random-id.ts";
-import { messageTimeLabel } from "./message-time.ts";
+import {
+  createMessageTimestampElement,
+  updateMessageTimestampElement,
+  type MessageTimestampOptions,
+} from "./message-timestamps.ts";
 import {
   displayMessageContent,
   historyToolResultContent,
@@ -117,6 +121,7 @@ import {
 import { thinkingPaintDecision } from "./thinking-render.ts";
 import { openFolderBrowser } from "./folder-browser.ts";
 import { renderSessionSidebar } from "./session-sidebar.ts";
+import { renderChildSessionBarView } from "./child-session-bar.ts";
 import { initFilePanel, type FilePanelController } from "./file-panel.ts";
 import { initTemplates, type TemplatesController } from "./templates.ts";
 import { initFileTabs, type FileTabsController } from "./file-tabs.ts";
@@ -5196,144 +5201,18 @@ function toggleChildSessionsCollapsed(): void {
   renderChildSessionsBar();
 }
 
-function formatChildTokenCount(value?: number): string {
-  if (!value) return "0";
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-  if (value >= 1000) return `${(value / 1000).toFixed(1)}k`;
-  return String(value);
-}
-
-function formatChildDuration(ms?: number): string {
-  if (ms === undefined || !Number.isFinite(ms) || ms < 0) return "";
-  if (ms < 1000) return `${Math.round(ms)}ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
-  const minutes = Math.floor(ms / 60_000);
-  const seconds = Math.round((ms % 60_000) / 1000);
-  return `${minutes}m ${seconds}s`;
-}
-
-function childStatusMeta(status: ChildSessionInfo["status"]): {
-  glyph: string;
-  label: string;
-  className: string;
-} {
-  switch (status) {
-    case "completed":
-      return { glyph: "✓", label: t("childStatusCompleted"), className: "completed" };
-    case "error":
-      return { glyph: "✗", label: t("childStatusError"), className: "error" };
-    case "paused":
-      return { glyph: "■", label: t("childStatusPaused"), className: "paused" };
-    default:
-      return { glyph: "●", label: t("childStatusRunning"), className: "running" };
-  }
-}
-
 function renderChildSessionsBar(): void {
   const bar = document.getElementById("child-sessions-bar") as HTMLDivElement | null;
   if (!bar) return;
   const list =
     currentSessionPath && childSessionsFor === currentSessionPath ? childSessions : [];
-  bar.hidden = list.length === 0;
-  bar.textContent = "";
-  if (list.length === 0) return;
-
-  const head = document.createElement("div");
-  head.className = "child-sessions-head";
-  const title = document.createElement("span");
-  title.className = "child-sessions-title";
-  title.textContent = t("childSessions");
-  title.title = t("childSessionsHint");
-  const count = document.createElement("span");
-  count.className = "child-sessions-count";
-  count.textContent = String(list.length);
-  const toggle = document.createElement("button");
-  toggle.type = "button";
-  toggle.className = "child-sessions-toggle";
-  toggle.setAttribute("aria-expanded", String(!childSessionsCollapsed));
-  toggle.title = childSessionsCollapsed
-    ? t("childSessionsExpand")
-    : t("childSessionsCollapse");
-  toggle.setAttribute("aria-label", toggle.title);
-  toggle.textContent = childSessionsCollapsed ? "▸" : "▾";
-  toggle.addEventListener("click", toggleChildSessionsCollapsed);
-  head.append(title, count, toggle);
-  bar.appendChild(head);
-
-  if (childSessionsCollapsed) return;
-  const rows = document.createElement("div");
-  rows.className = "child-sessions-rows";
-  bar.appendChild(rows);
-  list.forEach((child) => {
-    const status = childStatusMeta(child.status);
-    const row = document.createElement("button");
-    row.type = "button";
-    row.className = `child-session-row ${status.className}`;
-    row.title = `${t("childSessionOpen")} — ${child.path}`;
-    row.dataset.status = status.className;
-
-    const icon = document.createElement("span");
-    icon.className = "child-session-icon";
-    icon.textContent = status.glyph;
-    icon.title = status.label;
-
-    const content = document.createElement("span");
-    content.className = "child-session-content";
-    const task = document.createElement("span");
-    task.className = "child-session-task";
-    const taskLabel =
-      child.task ||
-      child.name ||
-      (child.id
-        ? `${t("childSessionUntitled")} ${child.id.slice(0, 8)}`
-        : child.path.split(/[\\/]/).pop() || "child");
-    task.textContent = taskLabel;
-    task.title = taskLabel;
-    content.appendChild(task);
-
-    const parts: string[] = [status.label];
-    if (child.model) {
-      parts.push(
-        child.thinking
-          ? `${child.model} · thinking ${child.thinking}`
-          : child.model,
-      );
-    }
-    if (child.inputTokens || child.outputTokens) {
-      parts.push(
-        `in:${formatChildTokenCount(child.inputTokens)} out:${formatChildTokenCount(child.outputTokens)}`,
-      );
-    }
-    if (typeof child.turns === "number" && child.turns > 0) {
-      parts.push(`${child.turns} turn${child.turns === 1 ? "" : "s"}`);
-    }
-    if (typeof child.toolCount === "number" && child.toolCount > 0) {
-      parts.push(`${child.toolCount} tool use${child.toolCount === 1 ? "" : "s"}`);
-    }
-    const dur = formatChildDuration(child.durationMs);
-    if (dur) parts.push(dur);
-    const detail = document.createElement("span");
-    detail.className = "child-session-detail";
-    detail.textContent = parts.join(" · ");
-    detail.title = detail.textContent;
-    content.appendChild(detail);
-
-    if (child.preview) {
-      const preview = document.createElement("span");
-      preview.className = "child-session-preview";
-      preview.textContent = child.preview;
-      preview.title = child.preview;
-      content.appendChild(preview);
-    }
-
-    const chevron = document.createElement("span");
-    chevron.className = "child-session-chevron";
-    chevron.textContent = "›";
-    chevron.setAttribute("aria-hidden", "true");
-
-    row.append(icon, content, chevron);
-    row.addEventListener("click", () => childSessionViewer?.open(child));
-    rows.appendChild(row);
+  renderChildSessionBarView({
+    bar,
+    list,
+    collapsed: childSessionsCollapsed,
+    t,
+    onToggle: toggleChildSessionsCollapsed,
+    onOpen: (child) => childSessionViewer?.open(child),
   });
 }
 function scheduleChildSessionsRefresh(delay = 400, force = false): void {
@@ -6820,25 +6699,22 @@ let toolsText = "";
  * standalone bridge, the VS Code / Visual Studio companions and the Chrome side
  * panel all render it the same way.
  */
+function messageTimestampOptions(): MessageTimestampOptions {
+  return {
+    locale: currentLocale,
+    timeFormat: timeFormatPref,
+    yesterday: t("yesterday"),
+    dateSeparator: t("timestampDateSeparator"),
+    messageTimestamp: t("messageTimestamp"),
+  };
+}
+
 function attachMessageTimestamp(wrapper: HTMLElement, timestamp: number): void {
   if (!wrapper.classList.contains("user") && !wrapper.classList.contains("assistant")) {
     return;
   }
   const stamp = timestamp > 0 ? timestamp : Date.now();
-  // relative to today: a session can span several days
-  const label = messageTimeLabel(stamp, {
-    locale: currentLocale,
-    yesterday: t("yesterday"),
-    dateSeparator: t("timestampDateSeparator"),
-    hour12: timeFormatPref === "12",
-  });
-  const element = document.createElement("time");
-  element.className = "msg-time";
-  element.dateTime = label.iso;
-  element.textContent = label.short;
-  element.title = label.full;
-  element.setAttribute("aria-label", `${t("messageTimestamp")}: ${label.full}`);
-  wrapper.appendChild(element);
+  wrapper.appendChild(createMessageTimestampElement(stamp, messageTimestampOptions()));
 }
 
 // Re-render every timestamp already in the transcript: locale and clock format
@@ -6847,15 +6723,7 @@ function refreshMessageTimestamps(): void {
   for (const element of els.thread.querySelectorAll<HTMLTimeElement>("time.msg-time")) {
     const stamp = Date.parse(element.dateTime);
     if (!Number.isFinite(stamp)) continue;
-    const label = messageTimeLabel(stamp, {
-      locale: currentLocale,
-      yesterday: t("yesterday"),
-      dateSeparator: t("timestampDateSeparator"),
-      hour12: timeFormatPref === "12",
-    });
-    element.textContent = label.short;
-    element.title = label.full;
-    element.setAttribute("aria-label", `${t("messageTimestamp")}: ${label.full}`);
+    updateMessageTimestampElement(element, stamp, messageTimestampOptions());
   }
 }
 

@@ -28,7 +28,9 @@ This fork is trimmed down to the browser use case and restyled:
   above the input. Stored in `config.json`.
 - **Split frontend**: `main.ts` helpers extracted into `format.ts`,
   `collapse-footer-ui.ts`, `inline-dialogs.ts`, `appearance.ts`,
-  `session-sidebar.ts`, `file-panel.ts`, `templates.ts`.
+  `session-sidebar.ts`, `chat-search.ts`, `child-session-bar.ts`,
+  `child-session-viewer.ts`, `message-timestamps.ts`, `file-panel.ts`,
+  `file-tabs.ts`, `templates.ts`.
 
 ## Run
 

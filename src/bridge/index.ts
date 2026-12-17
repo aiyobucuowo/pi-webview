@@ -830,17 +830,35 @@ function main(): void {
     };
 
     const handleIde = (req: IdeRequest): void => {
-      if (req.type === "getConfig") {
+
+      const handleMockOrUnsupported = (request: IdeRequest): void => {
+        if (mockIde) {
+          mockIde.handle(request, (out) => {
+            const text = JSON.stringify(out);
+            log(`→ ui ${text.slice(0, 200)}`);
+            if (activeWs?.readyState === WebSocket.OPEN) activeWs.send(text);
+          });
+          return;
+        }
+        respond(request.id ?? "", {
+          ok: false,
+          error: `unsupported IDE request in standalone bridge: ${request.type}`,
+        });
+      };
+      // Exhaustive dispatch: the default branch asserts `req` is never, so a
+      // new IdeRequest variant in protocol.ts fails typecheck until handled.
+      switch (req.type) {
+      case "getConfig": {
         respond(req.id ?? "", { ok: true, data: configStore.get() });
         return;
       }
-      if (req.type === "setConfig") {
+      case "setConfig": {
         configStore.patch(req.patch);
         log(`config updated: ${JSON.stringify(req.patch)}`);
         respond(req.id ?? "", { ok: true, data: configStore.get() });
         return;
       }
-      if (req.type === "storeSession") {
+      case "storeSession": {
         if (cliFlagsNeedSessionPersistence) {
           writeSessionCliFlags(req.path, activeCliFlags);
           cliFlagsNeedSessionPersistence = false;
@@ -849,21 +867,21 @@ function main(): void {
         respond(req.id ?? "", { ok: true });
         return;
       }
-      if (req.type === "getSessionSettings") {
+      case "getSessionSettings": {
         respond(req.id ?? "", {
           ok: true,
           data: readSessionSettings(req.sessionPath ?? ""),
         });
         return;
       }
-      if (req.type === "setSessionSettings") {
+      case "setSessionSettings": {
         // write INSIDE the session file (custom entry): no global config keys
         const path = req.sessionPath ?? "";
         writeSessionSettings(path, req.settings ?? {});
         respond(req.id ?? "", { ok: true, data: readSessionSettings(path) });
         return;
       }
-      if (req.type === "getStartupInfo") {
+      case "getStartupInfo": {
         // new-session welcome banner: NON-persistent (per-process file written
         // by the pi-side extension at session_start — never in the session jsonl)
         respond(req.id ?? "", {
@@ -875,18 +893,18 @@ function main(): void {
         });
         return;
       }
-      if (req.type === "getWorkspace") {
+      case "getWorkspace": {
         respond(req.id ?? "", { ok: true, data: { workspace: workspaceDir } });
         return;
       }
-      if (req.type === "getVersion") {
+      case "getVersion": {
         respond(req.id ?? "", {
           ok: true,
           data: { source: "piw", version: packageVersion() },
         });
         return;
       }
-      if (req.type === "getCliFlags") {
+      case "getCliFlags": {
         const sessionPath = req.sessionPath ?? currentSessionPath;
         if (sessionPath) currentSessionPath = sessionPath;
         void availableCliFlags().then((available) =>
@@ -903,31 +921,31 @@ function main(): void {
         );
         return;
       }
-      if (req.type === "setCliFlags") {
+      case "setCliFlags": {
         const next = req.flags ?? {};
         const sessionPath = stageCliFlags(next, req.sessionPath);
         respond(req.id ?? "", { ok: true, data: { flags: next } });
         restartPi(sessionPath, next);
         return;
       }
-      if (req.type === "getBalance") {
+      case "getBalance": {
         void fetchProviderBalance(req.provider, req.baseUrl).then((b) =>
           respond(req.id ?? "", { ok: true, data: b ?? null }),
         );
         return;
       }
-      if (req.type === "getCompactionSettings") {
+      case "getCompactionSettings": {
         respond(req.id ?? "", { ok: true, data: readCompactionSettings() });
         return;
       }
-      if (req.type === "getThinkingSettings") {
+      case "getThinkingSettings": {
         respond(req.id ?? "", {
           ok: true,
           data: readThinkingSettings(workspaceDir),
         });
         return;
       }
-      if (req.type === "listDir") {
+      case "listDir": {
         try {
           respond(req.id ?? "", {
             ok: true,
@@ -941,7 +959,7 @@ function main(): void {
         }
         return;
       }
-      if (req.type === "searchSessions") {
+      case "searchSessions": {
         try {
           const whitelist = Array.isArray(req.workspaces)
             ? req.workspaces.filter(
@@ -965,7 +983,7 @@ function main(): void {
         }
         return;
       }
-      if (req.type === "listSessionTools") {
+      case "listSessionTools": {
         try {
           const whitelist = Array.isArray(req.workspaces)
             ? req.workspaces.filter(
@@ -984,7 +1002,7 @@ function main(): void {
         }
         return;
       }
-      if (req.type === "getSessionEntryIndex") {
+      case "getSessionEntryIndex": {
         void findSessionEntryIndex(req.path, req.entryId)
           .then((data) => {
             if (data) respond(req.id ?? "", { ok: true, data });
@@ -998,7 +1016,7 @@ function main(): void {
           });
         return;
       }
-      if (req.type === "listChildSessions") {
+      case "listChildSessions": {
         try {
           respond(req.id ?? "", {
             ok: true,
@@ -1016,7 +1034,7 @@ function main(): void {
         }
         return;
       }
-      if (req.type === "getHistoryWindow") {
+      case "getHistoryWindow": {
         void readSessionHistoryWindow(req.path, {
           limit: req.limit,
           before: req.before,
@@ -1033,7 +1051,7 @@ function main(): void {
           });
         return;
       }
-      if (req.type === "getSessionUserMessages") {
+      case "getSessionUserMessages": {
         void readSessionUserMessages(req.path)
           .then((data) => {
             if (data) respond(req.id ?? "", { ok: true, data });
@@ -1047,7 +1065,7 @@ function main(): void {
           });
         return;
       }
-      if (req.type === "listWorkspaceDir") {
+      case "listWorkspaceDir": {
         try {
           respond(req.id ?? "", {
             ok: true,
@@ -1061,7 +1079,7 @@ function main(): void {
         }
         return;
       }
-      if (req.type === "readWorkspaceFile") {
+      case "readWorkspaceFile": {
         try {
           respond(req.id ?? "", {
             ok: true,
@@ -1075,7 +1093,7 @@ function main(): void {
         }
         return;
       }
-      if (req.type === "setWorkspace") {
+      case "setWorkspace": {
         let targetPath: string;
         try {
           // Validate before stopping pi or moving/forking any session files.
@@ -1147,7 +1165,7 @@ function main(): void {
           );
         return;
       }
-      if (req.type === "listSessions") {
+      case "listSessions": {
         // The webview sends the open workspace whitelist (or a single
         // workspace); without either, every project folder is listed (used by
         // the session relationship graph on demand).
@@ -1167,7 +1185,7 @@ function main(): void {
         });
         return;
       }
-      if (req.type === "getSettings") {
+      case "getSettings": {
         respond(req.id ?? "", {
           ok: true,
           data: getPiSettings(
@@ -1180,7 +1198,7 @@ function main(): void {
         });
         return;
       }
-      if (req.type === "applySettings") {
+      case "applySettings": {
         const ctx = {
           workspace: workspaceDir,
           workspaceTrusted: trust.isTrusted(),
@@ -1204,7 +1222,8 @@ function main(): void {
         restartPi(sessionPath, nextFlags);
         return;
       }
-      if (req.type === "setSetting" || req.type === "setSettings") {
+      case "setSetting":
+      case "setSettings": {
         const ctx = {
           workspace: workspaceDir,
           workspaceTrusted: trust.isTrusted(),
@@ -1224,11 +1243,11 @@ function main(): void {
         );
         return;
       }
-      if (req.type === "getTrust") {
+      case "getTrust": {
         respond(req.id ?? "", { ok: true, data: trust.result() });
         return;
       }
-      if (req.type === "applyTrustOption") {
+      case "applyTrustOption": {
         try {
           respond(req.id ?? "", { ok: true, data: trust.apply(req.option) });
         } catch (err) {
@@ -1239,7 +1258,7 @@ function main(): void {
         }
         return;
       }
-      if (req.type === "saveAttachment") {
+      case "saveAttachment": {
         try {
           const res = saveAttachment(req.name, req.mimeType, req.dataBase64);
           respond(req.id ?? "", { ok: true, data: res });
@@ -1251,7 +1270,7 @@ function main(): void {
         }
         return;
       }
-      if (req.type === "attachPath") {
+      case "attachPath": {
         try {
           respond(req.id ?? "", { ok: true, data: attachFromPath(req.path) });
         } catch (err) {
@@ -1262,7 +1281,7 @@ function main(): void {
         }
         return;
       }
-      if (req.type === "pickFile") {
+      case "pickFile": {
         // Standalone uses its local HTML file picker and uploads the selected
         // bytes with saveAttachment, so this host-only request is never needed.
         respond(req.id ?? "", {
@@ -1271,17 +1290,17 @@ function main(): void {
         });
         return;
       }
-      if (req.type === "pathExists") {
+      case "pathExists": {
         respond(req.id ?? "", { ok: true, data: { exists: pathExists(req.path) } });
         return;
       }
-      if (req.type === "readLinkImage") {
+      case "readLinkImage": {
         void readLinkImage(req.path, workspaceDir).then((data) =>
           respond(req.id ?? "", { ok: true, data }),
         );
         return;
       }
-      if (req.type === "openLocalLink") {
+      case "openLocalLink": {
         void inspectLocalLink(req.path, workspaceDir)
           .then(openLocalLinkNatively)
           .then(() => respond(req.id ?? "", { ok: true }))
@@ -1296,7 +1315,7 @@ function main(): void {
           );
         return;
       }
-      if (req.type === "openFile") {
+      case "openFile": {
         void revealFileInSystemManager(req.path, workspaceDir)
           .then((path) => respond(req.id ?? "", { ok: true, data: { path } }))
           .catch((err: unknown) =>
@@ -1307,7 +1326,7 @@ function main(): void {
           );
         return;
       }
-      if (req.type === "getSessionInfo") {
+      case "getSessionInfo": {
         try {
           respond(req.id ?? "", { ok: true, data: getSessionInfo(req.path) });
         } catch (err) {
@@ -1318,7 +1337,7 @@ function main(): void {
         }
         return;
       }
-      if (req.type === "renameSession") {
+      case "renameSession": {
         try {
           renameSessionFile(req.path, req.name);
           respond(req.id ?? "", { ok: true, data: { path: req.path, name: req.name } });
@@ -1330,7 +1349,7 @@ function main(): void {
         }
         return;
       }
-      if (req.type === "deleteSession") {
+      case "deleteSession": {
         try {
           // A detached process must not recreate a deleted session on its next write.
           for (const other of channels) {
@@ -1350,7 +1369,7 @@ function main(): void {
       // restart pi with the current session + flags (same path as the CLI
       // flags "Applica"): the webview gets connection_closed(reason restart)
       // + pi_restarted and re-initializes transparently
-      if (req.type === "restartPi") {
+      case "restartPi": {
         respond(req.id ?? "", { ok: true });
         restartPi(
           currentSessionPath,
@@ -1359,17 +1378,17 @@ function main(): void {
         return;
       }
       // standalone: the webview shows browser notifications itself — nothing to do
-      if (req.type === "notifyDesktop") {
+      case "notifyDesktop": {
         respond(req.id ?? "", { ok: true });
         return;
       }
       // debug: webview-side notify counter (double-notification investigation)
-      if (req.type === "debugNotify") {
+      case "debugNotify": {
         bridgeLog(`webview pi_notify #${String(req.count ?? "?")}`);
         respond(req.id ?? "", { ok: true });
         return;
       }
-      if (req.type === "browserToolResponse") {
+      case "browserToolResponse": {
         const accepted = browserToolBroker.resolve(req.requestId, req.result);
         respond(req.id ?? "", {
           ok: accepted,
@@ -1377,14 +1396,14 @@ function main(): void {
         });
         return;
       }
-      if (req.type === "createBrowserHandoff") {
+      case "createBrowserHandoff": {
         respond(req.id ?? "", {
           ok: true,
           data: browserHandoffs.create(channel),
         });
         return;
       }
-      if (req.type === "forkSession") {
+      case "forkSession": {
         try {
           const res = forkSession(req.sourcePath, workspaceDir);
           respond(req.id ?? "", { ok: true, data: res });
@@ -1396,17 +1415,23 @@ function main(): void {
         }
         return;
       }
-      if (mockIde) {
-        mockIde.handle(req, (out) => {
-          const text = JSON.stringify(out);
-          log(`→ ui ${text.slice(0, 200)}`);
-          if (activeWs?.readyState === WebSocket.OPEN) activeWs.send(text);
-        });
-      } else {
-        respond(req.id ?? "", {
-          ok: false,
-          error: `unsupported IDE request in standalone bridge: ${req.type}`,
-        });
+      case "attachSelection":
+      case "showQuickPick":
+      case "showInputBox":
+      case "showMessage":
+      case "clipboardWrite":
+      case "workspaceInfo":
+      case "openNewChat":
+      case "reloadWebview": {
+        handleMockOrUnsupported(req);
+        return;
+      }
+      default: {
+        const exhaustive: never = req;
+        void exhaustive;
+        handleMockOrUnsupported(req);
+        return;
+      }
       }
     };
 

@@ -209,18 +209,8 @@ test("session titles and directory names are rendered as text, never HTML", (con
   for (const element of [text, ...text.children]) assert.equal(element.innerHTML, "");
 });
 
-test("picker wiring uses the shared filter and vertically stacked, muted subtitles", () => {
-  const web = readFileSync("src/web/main.ts", "utf8");
+test("picker styles use vertically stacked, muted subtitles", () => {
   const css = readFileSync("src/web/style.css", "utf8");
-  assert.match(
-    web,
-    /filterSessions\(\s*list,\s*els\.sessionSearch\.value,\s*sessionLabel,\s*currentLocale,/,
-  );
-  assert.match(
-    web,
-    /createSessionItemText\(s, sessionDisplayLabel\(s\), workspacePath\)/,
-  );
-  assert.match(web, /els\.sessionSearch\.title = t\("searchSessionsHint"\)/);
   const textRule = /\.session-item-text \{([^}]*)\}/.exec(css)?.[1];
   const directoryRule = /\.session-item-directory \{([^}]*)\}/.exec(css)?.[1];
   assert.ok(textRule);

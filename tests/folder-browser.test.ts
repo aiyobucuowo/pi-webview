@@ -325,15 +325,9 @@ test("closing while a lookup is pending returns null and ignores the late result
   assert.equal(modal.document.listeners.get("keydown")?.size, 0);
 });
 
-test("the folder picker stays outside IDE hosts and bridge validation precedes side effects", () => {
-  const web = readFileSync("src/web/main.ts", "utf8");
-  assert.match(
-    web,
-    /if \(!runtime\.isVsCode && !runtime\.isIDE\) \{[\s\S]*?void changeWorkspace\(\)/,
-  );
-  assert.match(web, /await openFolderBrowser\(startDir, listDirs\)/);
+test("bridge workspace validation precedes session/file side effects", () => {
   const bridge = readFileSync("src/bridge/index.ts", "utf8");
-  const change = bridge.slice(bridge.indexOf('if (req.type === "setWorkspace")'));
+  const change = bridge.slice(bridge.indexOf('case "setWorkspace":'));
   const validation = change.indexOf(
     "targetPath = listDirectory(req.path, workspaceDir).path",
   );

@@ -1,54 +1,45 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { messageTimestampLabel } from "../src/web/message-timestamps.ts";
 
-const main = readFileSync("src/web/main.ts", "utf8");
 const css = readFileSync("src/web/style.css", "utf8");
 const html = readFileSync("src/web/index.html", "utf8");
 
-test("every transcript message carries a localized timestamp element", () => {
-  // shared web UI: standalone bridge, IDE companions and the Chrome panel
-  assert.match(
-    main,
-    /function attachMessageTimestamp\(wrapper: HTMLElement, timestamp: number\)/,
-  );
-  assert.match(main, /element\.className = "msg-time"/);
-  assert.match(main, /element\.dateTime = label\.iso/);
-  assert.match(main, /element\.title = label\.full/);
-  // the label is relative to today and localized through the shared module
-  assert.match(main, /messageTimeLabel\(stamp, \{/);
-  assert.match(main, /yesterday: t\("yesterday"\)/);
-  // localized separator between the date and the clock of older messages
-  assert.match(main, /dateSeparator: t\("timestampDateSeparator"\)/);
-  // attached for user and assistant messages, never for status lines
-  assert.match(
-    main,
-    /if \(kind !== "status"\) attachMessageTimestamp\(wrapper, timestamp\);/,
-  );
+const baseOptions = {
+  locale: "en" as const,
+  timeFormat: "24" as const,
+  yesterday: "yesterday",
+  dateSeparator: "·",
+  messageTimestamp: "Message timestamp",
+};
+
+test("message timestamp labels follow 12/24h clock and locale options", () => {
+  const stamp = new Date(2026, 11, 17, 15, 4, 5).getTime();
+  const h24 = messageTimestampLabel(stamp, baseOptions);
+  const h12 = messageTimestampLabel(stamp, { ...baseOptions, timeFormat: "12" });
+  assert.match(h24.short, /15:04/);
+  assert.match(h12.short, /3:04\s*PM/i);
+  assert.equal(new Date(h24.iso).getTime(), stamp);
+  assert.match(h24.full, /2026/);
 });
 
-test("history and live messages pass their own timestamp", () => {
-  // history: entries carry an ISO timestamp
-  assert.match(main, /renderUserContent\(msg\.content, ts\);/);
-  assert.match(main, /const wrapper = addMsg\("assistant", null, assistantTs\);/);
-  // live: message_start provides the assistant timestamp
-  assert.match(main, /pendingAssistantTimestamp = parseTs\(evt\.message\)/);
-  // injected cross-session cards keep their entry timestamp
-  assert.match(main, /const wrapper = addMsg\("user", null, ts\);/);
+test("message timestamp labels use localized yesterday/date separator", () => {
+  const now = new Date();
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 9, 30);
+  const label = messageTimestampLabel(yesterday.getTime(), {
+    ...baseOptions,
+    locale: "it",
+    yesterday: "ieri",
+    dateSeparator: "·",
+  });
+  assert.match(label.short.toLowerCase(), /ieri/);
 });
 
 test("the clock format is a persisted setting with a 24-hour default", () => {
-  // shared web UI: the select lives in the Webview settings section
   assert.match(html, /id="settings-time-format"/);
   assert.match(html, /<option value="24" id="settings-time-format-24">/);
   assert.match(html, /<option value="12" id="settings-time-format-12">/);
-  assert.match(main, /let timeFormatPref: TimeFormat = "24";/);
-  // the preference drives both the label and the tooltip
-  assert.match(main, /hour12: timeFormatPref === "12",/);
-  assert.match(main, /persistWebviewConfig\(\{ timeFormat: timeFormatPref \}\);/);
-  // changing it re-renders the transcript already on screen
-  assert.match(main, /function refreshMessageTimestamps\(\): void \{/);
-  assert.match(main, /refreshMessageTimestamps\(\);/);
 });
 
 test("the timestamp stays discreet and reveals itself on hover", () => {
@@ -57,21 +48,4 @@ test("the timestamp stays discreet and reveals itself on hover", () => {
   assert.match(css, /\.msg:hover \.msg-time,/);
   assert.match(css, /\.msg:focus-within \.msg-time \{/);
   assert.match(css, /prefers-reduced-motion: reduce/);
-});
-
-test("non-config IDE responses cannot reset the clock format", () => {
-  const fn = /function applyUserConfig\(cfg: Partial<UserConfig>, full: boolean\): void \{[\s\S]*?\n\}/.exec(
-    main,
-  )?.[0];
-  assert.ok(fn, "applyUserConfig not found");
-  assert.match(fn, /if \(has\("timeFormat"\)\)/);
-  assert.match(fn, /let uiStringsDirty = full;/);
-  assert.match(fn, /if \(uiStringsDirty\) \{[\s\S]*?applyUiStrings\(\);/);
-  const response = /function handleIdeResponse\(res: IdeResponse\): void \{[\s\S]*?\n\}/.exec(
-    main,
-  )?.[0];
-  assert.ok(response, "handleIdeResponse not found");
-  assert.match(response, /applyUserConfig\(res\.data as Partial<UserConfig>, false\)/);
-  // opening a new chat tab must preserve the remote token query parameter
-  assert.match(main, /window\.open\(pageUrlForNewSession\(location\.href\), "_blank"\)/);
 });

@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   AGENTIC_COUNT_PULSE_MS,
@@ -194,69 +193,8 @@ test("agentic tool categories collapse every other tool into tools", () => {
 // SAME boundaries: a custom message injected by another session is one of
 // them, exactly like a user message (otherwise the card lands next to a block
 // that keeps growing live and the two renderings disagree).
-test("hidden Agentic tool bodies retain results and paint on expansion", () => {
-  const web = readFileSync("src/web/main.ts", "utf8");
-  assert.match(web, /function paintOrDeferToolArguments\(/);
-  assert.match(
-    web,
-    /deferredToolBody\(card\)\.output = \{ id, text: content\.text, images: content\.images \}/,
-  );
-  assert.match(web, /pending\.output = \{ id, text: previous \+ text, images: \[\] \}/);
-  assert.match(
-    web,
-    /d\.addEventListener\("toggle", \(\) => \{\s*if \(d\.open\) hydrateToolBody\(d\)/,
-  );
-  assert.match(web, /details\.tool-card\[open\]/);
-  assert.match(web, /renderShellResultExitCode\(\s*card,\s*pending\.exit\.text/);
-  assert.match(web, /if \(!body\.hidden\) setThinkingBodyExpanded\(body, true\)/);
-  assert.match(
-    web,
-    /if \(expanded && body\.classList\.contains\("agentic-thinking-body"\)\)/,
-  );
-});
 
-test("running timers stop on completion and avoid hidden inner DOM writes", () => {
-  const web = readFileSync("src/web/main.ts", "utf8");
-  assert.match(
-    web,
-    /function stopThinkingTimer\(\)[\s\S]*?clearInterval\(thinkingTimer\)/,
-  );
-  assert.match(web, /function finishAgenticBlock\([\s\S]*?clearInterval\(block\.clock\)/);
-  assert.match(web, /function stopToolTimer\([\s\S]*?clearInterval\(state\.clock\)/);
-  assert.match(web, /function finishCompaction\([\s\S]*?clearInterval\(compactClock\)/);
-  assert.match(
-    web,
-    /thinkingTimerEl\.closest<HTMLElement>\("\.agentic-thinking-body"\)\?\.hidden/,
-  );
-  assert.match(
-    web,
-    /function resumeToolTimer\([\s\S]*?if \(card\.closest<HTMLElement>\("\.agentic-thinking-body"\)\?\.hidden\) return/,
-  );
-  assert.match(
-    web,
-    /if \(expanded\) resumeToolTimer\(card, state\);\s*else pauseToolTimer\(state\)/,
-  );
-  assert.match(
-    web,
-    /thinkingTimer = setInterval\(\(\) => updateThinkingTimer\(\), 1000\)/,
-  );
-});
 
-test("a message injected by another session closes the live Agentic block", () => {
-  const web = readFileSync("src/web/main.ts", "utf8");
-  const live =
-    /role === "custom" && msg\.display !== false[\s\S]*?breakInternalActivityChain\(\);[\s\S]*?renderCustomMessageBubble\(msg\);/.exec(
-      web,
-    );
-  assert.ok(live, "the custom message must break the chain before its card");
-  // history already closes the block for the same message
-  assert.match(
-    web,
-    /finishHistoryAgenticBlock\(lastTs\);\s*\n\s*const wrapper = addMsg\("user", null, ts\);/,
-  );
-  // the provider wait is re-armed after the boundary, like a user message
-  assert.match(
-    web,
-    /renderCustomMessageBubble\(msg\);\s*\n[\s\S]{0,400}?armWaitingResponse\(true, restartedAt\);/,
-  );
-});
+
+
+

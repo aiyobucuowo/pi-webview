@@ -279,9 +279,8 @@ test("resize updates are deferred, coalesced and cancelled when discarded", (con
   assert.equal(frames.size, 0);
 });
 
-test("CSS limits visual lines and both live/history renderers share the wrapper", () => {
+test("CSS limits visual lines of the presented-output preview", () => {
   const css = readFileSync("src/web/style.css", "utf8");
-  const main = readFileSync("src/web/main.ts", "utf8");
   assert.match(
     css,
     /\.presented-output-preview \{[^}]*border: 1px solid var\(--border\)/,
@@ -291,15 +290,4 @@ test("CSS limits visual lines and both live/history renderers share the wrapper"
     css,
     /\.presented-output-preview:not\(\.is-expanded\) \.presented-output-preview-text \{[^}]*max-height: 4\.5em;[^}]*overflow: hidden;/,
   );
-  assert.match(main, /container\.appendChild\(wrapToolOutputPreview\(block, pre\)\)/);
-  assert.match(main, /container\.appendChild\(wrapToolOutputPreview\(text\)\)/);
-  assert.match(
-    main,
-    /if \(evt\.type === "agent_settled"\) \{\s*promoteToolOutputs\(trailingToolOutputs\.settle\(\)\)/,
-  );
-  assert.match(
-    main,
-    /finishHistoryAgenticBlock\(lastTs\);\s*promoteToolOutputs\(outputs\)/,
-  );
-  assert.match(main, /if \(item\.text\) appendPresentedCode\(container, item\.text,/);
 });

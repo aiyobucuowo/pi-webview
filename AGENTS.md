@@ -50,10 +50,10 @@ Do not invent scripts that are not in `package.json`.
   `local-link.ts`, `agent-stop.ts`).
 - `src/web/` — browser UI (`main.ts` plus extracted modules:
   `session-sidebar.ts`, `session-picker.ts`, `session-graph.ts`,
-  `chat-search.ts`, `child-session-viewer.ts`, `file-panel.ts`,
-  `file-tabs.ts`, `templates.ts`, `user-rail.ts`, `markdown.ts`,
-  `highlight.ts`, `appearance.ts`, `locale/{en,it}.json`, `style.css`,
-  `index.html`).
+  `chat-search.ts`, `child-session-viewer.ts`, `child-session-bar.ts`,
+  `message-timestamps.ts`, `file-panel.ts`, `file-tabs.ts`, `templates.ts`,
+  `user-rail.ts`, `markdown.ts`, `highlight.ts`, `appearance.ts`,
+  `locale/{en,it}.json`, `style.css`, `index.html`).
 - `src/shared/` — tiny helpers shared across modules.
 - `packages/pi-webview/` — npm package assembled by `pnpm package:pi`
   (`dist/piw.js`, `dist/piw-public.js`, `dist/bridge.cjs`, `dist/web/`,
