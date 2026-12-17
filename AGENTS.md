@@ -51,8 +51,9 @@ Do not invent scripts that are not in `package.json`.
 - `src/web/` — browser UI (`main.ts` plus extracted modules:
   `session-sidebar.ts`, `session-picker.ts`, `session-graph.ts`,
   `chat-search.ts`, `sidebar-search.ts`, `speech-ui.ts`,
-  `settings-dialog.ts`, `child-session-viewer.ts`, `child-session-bar.ts`,
-  `message-timestamps.ts`, `file-panel.ts`, `file-tabs.ts`, `templates.ts`,
+  `settings-dialog.ts`, `session-actions.ts`, `child-session-viewer.ts`,
+  `child-session-bar.ts`, `message-timestamps.ts`, `file-panel.ts`,
+  `file-tabs.ts`, `templates.ts`,
   `user-rail.ts`, `markdown.ts`, `highlight.ts`, `appearance.ts`,
   `locale/{en,it}.json`, `style.css`, `index.html`).
 - `src/shared/` — tiny helpers shared across modules.

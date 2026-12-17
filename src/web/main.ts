@@ -100,7 +100,6 @@ import {
   STARTUP_RPC_ATTEMPT_TIMEOUT_MS,
   STARTUP_RPC_MAX_ATTEMPTS,
   STARTUP_RPC_RETRY_DELAY_MS,
-  sessionPickStrategy,
   sessionSwitchOutcome,
 } from "./session-routing.ts";
 import {
@@ -117,6 +116,10 @@ import {
   initSettingsDialog,
   type SettingsDialogController,
 } from "./settings-dialog.ts";
+import {
+  createSessionActions,
+  type SessionActionsController,
+} from "./session-actions.ts";
 import {
   createSidebarSearchController,
   type SidebarSearchController,
@@ -2257,290 +2260,26 @@ els.sidebarToggle.addEventListener("click", () => {
 
 els.sidebarBackdrop.addEventListener("click", () => setSidebarOpen(false));
 
-// --- rename / delete session (dropdown) ------------------------------------
+// --- session actions wiring --------------------------------------------------
+// The async flows live in session-actions.ts; thin wrappers keep the many main
+// call sites simple and provide the live app state/deps.
 
-// dialog with prefilled text field: Enter applies, Escape cancels
-function showPrompt(initialValue: string, title: string): Promise<string | null> {
-  return new Promise((resolve) => {
-    const backdrop = document.createElement("div");
-    backdrop.className = "modal-backdrop";
-    const card = document.createElement("div");
-    card.className = "modal";
-    const msg = document.createElement("div");
-    msg.className = "modal-message";
-    msg.textContent = title;
-    const input = document.createElement("input");
-    input.type = "text";
-    input.className = "modal-input";
-    input.value = initialValue;
-    input.spellcheck = false;
-    const actions = document.createElement("div");
-    actions.className = "modal-actions";
-    const cancel = document.createElement("button");
-    cancel.type = "button";
-    cancel.className = "btn";
-    cancel.textContent = t("cancel");
-    const apply = document.createElement("button");
-    apply.type = "button";
-    apply.className = "btn accent";
-    apply.textContent = t("apply");
-    const close = (value: string | null) => {
-      backdrop.remove();
-      document.removeEventListener("keydown", esc);
-      resolve(value);
-    };
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        close(null);
-      }
-    };
-    cancel.addEventListener("click", () => close(null));
-    apply.addEventListener("click", () => close(input.value));
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        close(input.value);
-      }
-    });
-    backdrop.addEventListener("click", (e) => {
-      if (e.target === backdrop) close(null);
-    });
-    actions.append(cancel, apply);
-    card.append(msg, input, actions);
-    backdrop.appendChild(card);
-    document.body.appendChild(backdrop);
-    document.addEventListener("keydown", esc, true);
-    input.focus();
-    input.select();
-  });
-}
+let sessionActions: SessionActionsController | null = null;
 
-// set the name of the CURRENT session: the name lives in pi's memory
-// (set_session_name RPC); the session box and the title are updated locally.
-// Shared by the session-box rename and the /name command.
 async function applyCurrentSessionName(newName: string): Promise<void> {
-  const res = await rpcRequest({ type: "set_session_name", name: newName });
-  if (!res.success) {
-    addStatusLine(t("renameFailed"));
-    return;
-  }
-  const idx = sessions.findIndex((x) => x.path === currentSessionPath);
-  const cur = idx >= 0 ? sessions[idx] : undefined;
-  if (cur) sessions[idx] = { ...cur, name: newName };
-  populateSessionMenu();
-  void refreshSessionTitle(); // updates box and title
+  await sessionActions?.applyCurrentSessionName(newName);
 }
-
 async function renameSessionFlow(path: string): Promise<void> {
-  const s = sessions.find((x) => x.path === path);
-  if (!s) return;
-  // initial value: assigned name or current label (first message)
-  const initial = s.name && !hasCjk(s.name) ? s.name : sessionLabel(s);
-  const next = await showPrompt(initial, t("renameSession"));
-  if (next === null) return; // cancelled
-  const newName = next.trim();
-  if (!newName || newName === initial) return; // empty or unchanged
-  if (path === currentSessionPath) {
-    await applyCurrentSessionName(newName);
-    return;
-  }
-  const res = await ideRequest({ type: "renameSession", path, name: newName });
-  if (!res?.ok) {
-    addStatusLine(t("renameFailed"));
-    return;
-  }
-  const idx = sessions.findIndex((x) => x.path === path);
-  const cur = idx >= 0 ? sessions[idx] : undefined;
-  if (cur) sessions[idx] = { ...cur, name: newName };
-  populateSessionMenu();
+  await sessionActions?.renameSessionFlow(path);
 }
-
 async function deleteSessionFlow(path: string): Promise<void> {
-  const s = sessions.find((x) => x.path === path);
-  const reopenMenu = !els.sessionMenu.hidden;
-  const isCurrent = path === currentSessionPath;
-  const label = s ? sessionLabel(s) : t("newSession");
-  const ok = await showConfirm(
-    tpl(isCurrent ? t("deleteAskCurrent") : t("deleteAsk"), { name: label }),
-  );
-  if (!ok || !beginSessionTransition()) return;
-  let historyLoaded = false;
-  try {
-    // Deleting the CURRENT session: switch to a fresh one FIRST, so pi stops
-    // writing to the old file before it is unlinked.
-    if (isCurrent) {
-      threadDomCache.delete(path);
-      renderedState = null;
-      els.thread.textContent = "";
-      renderedWindowKey = null;
-      historyWindow = null;
-      updateLoadOlderButton();
-      try {
-        const response = await rpcRequest({ type: "new_session" });
-        if (response.success) {
-          currentSessionPath = null;
-          refreshSessionNotificationOverride();
-          renderNativeQueues([], []);
-        }
-      } catch {
-        // new_session failed: delete anyway, refreshSessions realigns
-      }
-    }
-    const res = await ideRequest({ type: "deleteSession", path });
-    if (!res?.ok) {
-      addStatusLine(t("deleteFailed"));
-      return;
-    }
-    await refreshSessions();
-    historyLoaded = true;
-    if (reopenMenu) els.sessionMenu.hidden = false; // show the updated list after the loader
-  } finally {
-    finishSessionTransition(historyLoaded);
-  }
+  await sessionActions?.deleteSessionFlow(path);
 }
-
-// new session: closes the dropdown and reloads with the fresh session
 async function startNewSession(): Promise<void> {
-  const previousHistoryLoaded = loadingHistoryLoaded;
-  if (!beginSessionTransition(SESSION_SWITCH_TIMEOUT_MS + LOADING_MAX_MS)) return;
-  const epoch = sessionEpoch;
-  let historyLoaded = false;
-  try {
-    const res = await rpcRequest(
-      { type: "new_session" },
-      undefined,
-      SESSION_SWITCH_TIMEOUT_MS,
-    );
-    if (!isCurrentSession(epoch)) return;
-    const outcome = sessionSwitchOutcome(res);
-    if (outcome === "cancelled") {
-      loadingHistoryLoaded = previousHistoryLoaded;
-      addSystemBox("warn", t("sessionCreationCancelled"));
-      return;
-    }
-    if (outcome === "failed") {
-      loadingHistoryLoaded = previousHistoryLoaded;
-      throw new Error(
-        typeof res.error === "string" ? res.error : t("sessionSwitchUnknownError"),
-      );
-    }
-    stashCurrentThread();
-    currentSessionPath = null;
-    refreshSessionNotificationOverride();
-    renderNativeQueues([], []);
-    renderedState = null;
-    els.thread.textContent = "";
-    renderedWindowKey = null;
-    historyWindow = null;
-    updateLoadOlderButton();
-    sessionHasMessages = false;
-    // refreshSessions → loadHistory renders the welcome banner (Context/
-    // Skills/Extensions) while the new session chat is still empty.
-    historyLoaded = await refreshSessions();
-    // pi may assign the name late: update box and title when it arrives
-    if (historyLoaded && isCurrentSession(epoch)) pollSessionTitle();
-  } catch (error) {
-    if (isCurrentSession(epoch)) {
-      addSystemBox(
-        "warn",
-        tpl(t("sessionCreationFailed"), {
-          reason: error instanceof Error ? error.message : t("sessionSwitchUnknownError"),
-        }),
-      );
-    }
-    // A timed-out mutation may still have succeeded. Read state; never resend it.
-  } finally {
-    if (isCurrentSession(epoch)) {
-      if (!historyLoaded && !loadingHistoryLoaded && !startupRpcBlocked) {
-        switchingSession = false;
-        hideBootLoader();
-        showSessionRecovery();
-        updateSendButton();
-      } else finishSessionTransition(historyLoaded);
-      sessionRecovery.start();
-    } else {
-      switchingSession = false;
-      updateSendButton();
-    }
-  }
+  await sessionActions?.startNewSession();
 }
-
-async function forkSessionIntoCurrentWorkspace(path: string): Promise<void> {
-  if (!beginSessionTransition(SESSION_SWITCH_TIMEOUT_MS + LOADING_MAX_MS)) return;
-  let historyLoaded = false;
-  try {
-    const res = await ideRequest(
-      { type: "forkSession", sourcePath: path },
-      SESSION_SWITCH_TIMEOUT_MS,
-    );
-    if (!res?.ok) {
-      reportSessionSwitchFailure(res?.error);
-      return;
-    }
-    const forkPath = (res.data as { path?: string } | undefined)?.path;
-    if (forkPath) historyLoaded = await performSwitchSession(forkPath);
-  } finally {
-    finishSessionTransition(historyLoaded);
-  }
-}
-
-// Session pick: Chrome can move its bridge channel to the selected session's
-// original workspace, so it must never fork merely because All shows another
-// path. Standalone keeps its explicit resume/fork/new chooser, unless the
-// current session is still unstarted: there is nothing to preserve, so the
-// picked session opens directly in its own workspace. IDEs have a fixed host
-// workspace and therefore retain their fork confirmation.
 async function pickSession(path: string): Promise<void> {
-  if (switchingSession) return;
-  const session = sessions.find((candidate) => candidate.path === path);
-  const crossWorkspace = Boolean(
-    session?.cwd && workspacePath && !samePath(session.cwd, workspacePath),
-  );
-  // Same emptiness test as the folder button: no message means the session was
-  // never started, so a cross-workspace pick needs no decision.
-  const currentIsEmpty = !sessionHasMessages && isNewSession(currentSession());
-  // standalone: picking a session of another workspace resumes it directly in
-  // its own folder (no chooser dialog, no page reload)
-  if (crossWorkspace && session?.cwd && runtime.mode === "standalone" && !persistentSession) {
-    await resumeSessionInWorkspace(path, session.cwd);
-    return;
-  }
-  const strategy = sessionPickStrategy(runtime.mode, crossWorkspace, currentIsEmpty);
-  if (strategy === "switch") {
-    // Route a remote pick through the authenticated handshake to adopt an
-    // existing process rather than opening the same JSONL a second time.
-    if (persistentSession && session?.id && path !== currentSessionPath)
-      return reloadBrowserSession(path);
-    switchSession(path);
-    return;
-  }
-  if (strategy === "reload-original") {
-    await reloadBrowserSession(path);
-    return;
-  }
-  if (strategy === "resume-original" && session?.cwd) {
-    await resumeSessionInWorkspace(path, session.cwd);
-    return;
-  }
-  if (strategy === "choose-standalone-action" && session?.cwd) {
-    const action = await askCrossWorkspaceSessionAction(session.cwd);
-    if (action === "resume") {
-      await resumeSessionInWorkspace(path, session.cwd);
-    } else if (action === "fork") {
-      await forkSessionIntoCurrentWorkspace(path);
-    } else if (action === "new") {
-      await startNewSession();
-    } else {
-      els.sessionMenu.hidden = true;
-    }
-    return;
-  }
-  // IDE webviews cannot move the host workspace: preserve the existing fork
-  // confirmation (custom modal; window.confirm does not work in webviews).
-  const ok = await showConfirm(t("forkConfirm"));
-  if (ok) await forkSessionIntoCurrentWorkspace(path);
-  else els.sessionMenu.hidden = true;
+  await sessionActions?.pickSession(path);
 }
 
 document.addEventListener("click", (e) => {
@@ -12559,6 +12298,91 @@ sidebarSearch = createSidebarSearchController({
   openMatch: (result, match, query) => void openSearchMatch(result, match, query),
 });
 sidebarSearch.loadCategory();
+sessionActions = createSessionActions({
+  rpcRequest: (command, timeoutMs) => rpcRequest(command, undefined, timeoutMs),
+  ideRequest: (req, timeoutMs) => ideRequest(req, timeoutMs),
+  getSessions: () => sessions,
+  updateSessionNameLocally: (path, name) => {
+    const idx = sessions.findIndex((candidate) => candidate.path === path);
+    const cur = idx >= 0 ? sessions[idx] : undefined;
+    if (cur) sessions[idx] = { ...cur, name };
+  },
+  getCurrentSessionPath: () => currentSessionPath,
+  setCurrentSessionPath: (path) => {
+    currentSessionPath = path;
+  },
+  getCurrentSession: () => currentSession(),
+  getWorkspacePath: () => workspacePath,
+  isSessionEmpty: () => !sessionHasMessages,
+  isNewSession: (session) => isNewSession(session),
+  sessionLabel: (session) => sessionLabel(session),
+  hasCjk: (text) => hasCjk(text),
+  getRuntimeMode: () => runtime.mode,
+  isPersistentSession: () => persistentSession,
+  isSwitchingSession: () => switchingSession,
+  setSwitchingSession: (value) => {
+    switchingSession = value;
+  },
+  isSessionMenuHidden: () => els.sessionMenu.hidden,
+  setSessionMenuHidden: (hidden) => {
+    els.sessionMenu.hidden = hidden;
+  },
+  beginSessionTransition: (maxWaitMs) => beginSessionTransition(maxWaitMs),
+  finishSessionTransition: (historyLoaded) => finishSessionTransition(historyLoaded),
+  finishStaleTransition: () => {
+    switchingSession = false;
+    updateSendButton();
+  },
+  getSessionEpoch: () => sessionEpoch,
+  isCurrentSession: (epoch) => isCurrentSession(epoch),
+  getLoadingHistoryLoaded: () => loadingHistoryLoaded,
+  setLoadingHistoryLoaded: (value) => {
+    loadingHistoryLoaded = value;
+  },
+  isStartupRpcBlocked: () => startupRpcBlocked,
+  hideBootLoader: () => hideBootLoader(),
+  showSessionRecovery: () => showSessionRecovery(),
+  updateSendButton: () => updateSendButton(),
+  startSessionRecovery: () => sessionRecovery.start(),
+  showConfirm: (message) => showConfirm(message),
+  addStatusLine: (text) => addStatusLine(text),
+  addSystemBox: (kind, text) => addSystemBox(kind, text),
+  populateSessionMenu: () => populateSessionMenu(),
+  refreshSessionTitle: () => refreshSessionTitle(),
+  refreshSessions: () => refreshSessions(),
+  pollSessionTitle: () => pollSessionTitle(),
+  prepareDeleteCurrentView: (path) => {
+    threadDomCache.delete(path);
+    renderedState = null;
+    els.thread.textContent = "";
+    renderedWindowKey = null;
+    historyWindow = null;
+    updateLoadOlderButton();
+  },
+  resetForNewSessionView: () => {
+    stashCurrentThread();
+    currentSessionPath = null;
+    refreshSessionNotificationOverride();
+    renderNativeQueues([], []);
+    renderedState = null;
+    els.thread.textContent = "";
+    renderedWindowKey = null;
+    historyWindow = null;
+    updateLoadOlderButton();
+    sessionHasMessages = false;
+  },
+  refreshSessionAfterDelete: () => {
+    refreshSessionNotificationOverride();
+    renderNativeQueues([], []);
+  },
+  askCrossWorkspaceAction: (folder) => askCrossWorkspaceSessionAction(folder),
+  resumeSessionInWorkspace: (path, cwd) => resumeSessionInWorkspace(path, cwd),
+  reloadBrowserSession: (path) => reloadBrowserSession(path),
+  switchSession: (path) => switchSession(path),
+  performSwitchSession: (path) => performSwitchSession(path),
+  reportSessionSwitchFailure: (reason) => reportSessionSwitchFailure(reason),
+  transitionTimeoutMs: SESSION_SWITCH_TIMEOUT_MS + LOADING_MAX_MS,
+});
 settingsDialog = initSettingsDialog({
   els: {
     versionLabel: els.settingsVersionLabel,
