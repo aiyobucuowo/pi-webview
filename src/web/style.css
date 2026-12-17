@@ -5344,3 +5344,44 @@ mark.search-hit {
   color: var(--accent-text);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
+
+/* --- per-workspace new session button --- */
+.sidebar-group-action {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-top: 6px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-tertiary);
+  font-family: inherit;
+  font-size: calc(13px * var(--font-scale, 1));
+  line-height: 1;
+  opacity: 0.55;
+  cursor: pointer;
+  transition:
+    opacity var(--transition),
+    background var(--transition),
+    color var(--transition);
+}
+.sidebar-group-head:hover .sidebar-group-action,
+.sidebar-group-action:focus-visible {
+  opacity: 1;
+}
+.sidebar-group-action:hover {
+  background: var(--hover);
+  color: var(--accent-text);
+}
+.sidebar-group-empty {
+  padding: 4px 10px 8px;
+  font-size: calc(11px * var(--font-scale, 1));
+}
+
+.sidebar-group-head.active-workspace .sidebar-group-name {
+  color: var(--accent-text);
+}

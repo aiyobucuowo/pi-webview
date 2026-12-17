@@ -2464,6 +2464,17 @@ function addOpenWorkspace(path: string | null | undefined): boolean {
   return true;
 }
 
+/** Lightweight list refresh after whitelist changes (no history reload). */
+async function refreshSessionList(): Promise<void> {
+  const wanted = [...new Set([...(workspacePath ? [workspacePath] : []), ...openWorkspaces])];
+  const list = await ideRequest({ type: "listSessions", workspaces: wanted });
+  if (list?.ok) {
+    const data = list.data as SessionListResult | undefined;
+    sessions = (data?.sessions ?? []) as SessionInfo[];
+  }
+  populateSessionMenu();
+}
+
 async function closeWorkspace(path: string): Promise<void> {
   if (!path) return;
   const currentCwd = currentSession()?.cwd;
@@ -2475,7 +2486,7 @@ async function closeWorkspace(path: string): Promise<void> {
     openWorkspaces = remaining;
     persistWebviewConfig({ openWorkspaces });
     populateSessionMenu();
-    void refreshSessions();
+    void refreshSessionList();
     return;
   }
   // closing the active workspace: move to another open workspace first
@@ -2535,6 +2546,23 @@ async function switchToEmptyWorkspace(folder: string): Promise<void> {
   } finally {
     finishSessionTransition(historyLoaded);
   }
+}
+
+/** Starts a new session in the given workspace, activating it if needed. */
+async function newSessionInWorkspace(folder: string): Promise<void> {
+  if (!folder) return;
+  addOpenWorkspace(folder);
+  if (!expandedGroups.has(folder)) {
+    expandedGroups.add(folder);
+    expandedGroupsInitialized = true;
+    saveExpandedGroups();
+  }
+  if (workspacePath && samePath(workspacePath, folder)) {
+    if (!!currentSessionPath && isNewSession(currentSession())) return;
+    await startNewSession();
+    return;
+  }
+  await switchToEmptyWorkspace(folder);
 }
 
 let linkTooltipMaxChars = DEFAULT_LINK_TOOLTIP_MAX_CHARS;
@@ -3444,6 +3472,12 @@ els.sidebarSessions.addEventListener("click", (e) => {
     else expandedGroups.add(group);
     saveExpandedGroups();
     populateSidebar();
+    return;
+  }
+  if (action?.dataset.action === "new-in-group") {
+    const group = action.dataset.group ?? "";
+    if (group) void newSessionInWorkspace(group);
+    if (window.innerWidth <= 760) setSidebarOpen(false);
     return;
   }
   if (action?.dataset.action === "close-group") {
@@ -4397,7 +4431,7 @@ function populateSessionMenu(): void {
     const browseBtn = document.createElement("button");
     browseBtn.type = "button";
     browseBtn.className = "filter-btn folder-browse";
-    browseBtn.title = t("chooseFolder");
+    browseBtn.title = t("addWorkspaceFolder");
     browseBtn.innerHTML = folderIcon();
     browseBtn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -5129,9 +5163,12 @@ function populateSidebar(): void {
   addOpenWorkspace(currentSession()?.cwd);
   els.sidebarWorkspaceIcon.innerHTML = folderIcon();
   els.sidebarWorkspaceLabel.textContent = workspacePath ?? workspaceLabel ?? "—";
-  els.sidebarWorkspace.title = workspacePath
-    ? `${t("chooseFolder")}: ${workspacePath}`
-    : t("chooseFolder");
+  els.sidebarWorkspace.title = `${t("addWorkspaceFolder")}${
+    workspacePath ? ` — ${workspacePath}` : ""
+  }`;
+  els.sidebarNew.title = workspacePath
+    ? tpl(t("newSessionInWorkspaceTitle"), { path: workspacePath })
+    : t("newSession");
   void loadSidebarSearchTools();
   if (sidebarSearchIsContent() && els.sidebarSearch.value.trim().length > 0) {
     renderSidebarSearchResults();
@@ -5154,6 +5191,10 @@ function populateSidebar(): void {
       renameSession: t("renameSession"),
       deleteSession: t("deleteSession"),
       closeWorkspace: t("closeWorkspace"),
+      newSessionInWorkspace: t("newSessionInWorkspace"),
+      newSessionTitle: workspacePath
+        ? tpl(t("newSessionInWorkspaceTitle"), { path: workspacePath })
+        : t("newSession"),
     },
     displayLabel: sessionDisplayLabel,
     labelFor: sessionLabel,
@@ -6179,124 +6220,25 @@ async function resumeSessionInWorkspace(path: string, folder: string): Promise<v
   }
 }
 
-// 3-choice dialog: move the session into the new folder (no duplicate), fork
-// it there, new session, or cancel
-function askWorkspaceAction(folder: string): Promise<"move" | "fork" | "new" | null> {
-  return new Promise((resolve) => {
-    const backdrop = document.createElement("div");
-    backdrop.className = "modal-backdrop";
-    const card = document.createElement("div");
-    card.className = "modal";
-    const { row: lead } = buildWarningModalLead(
-      `${t("changeWorkspaceAsk")}\n\n${folder}`,
-    );
-    const actions = document.createElement("div");
-    actions.className = "modal-actions";
-    const moveBtn = document.createElement("button");
-    moveBtn.type = "button";
-    moveBtn.className = "btn primary";
-    moveBtn.textContent = t("moveSessionHere");
-    const forkBtn = document.createElement("button");
-    forkBtn.type = "button";
-    forkBtn.className = "btn";
-    forkBtn.textContent = t("forkHere");
-    const newBtn = document.createElement("button");
-    newBtn.type = "button";
-    newBtn.className = "btn";
-    newBtn.textContent = t("newSessionHere");
-    const cancelBtn = document.createElement("button");
-    cancelBtn.type = "button";
-    cancelBtn.className = "btn";
-    cancelBtn.textContent = t("cancel");
-    actions.append(moveBtn, forkBtn, newBtn, cancelBtn);
-    card.append(lead, actions);
-    backdrop.appendChild(card);
-
-    const done = (val: "move" | "fork" | "new" | null): void => {
-      backdrop.remove();
-      resolve(val);
-    };
-    moveBtn.addEventListener("click", () => done("move"));
-    forkBtn.addEventListener("click", () => done("fork"));
-    newBtn.addEventListener("click", () => done("new"));
-    cancelBtn.addEventListener("click", () => done(null));
-    backdrop.addEventListener("click", (e) => {
-      if (e.target === backdrop) done(null);
-    });
-
-    document.body.appendChild(backdrop);
-  });
-}
-
 async function changeWorkspace(): Promise<void> {
-  if (!workspacePath) return;
-  const target = await openFolderBrowser(workspacePath, listDirs);
+  const startDir =
+    workspacePath ?? openWorkspaces[openWorkspaces.length - 1] ?? "";
+  const target = await openFolderBrowser(startDir, listDirs);
   if (!target) return;
-  if (target === workspacePath) return; // same folder: no change
-  // An empty session has nothing to preserve, fork or move: switch directly to
-  // the selected workspace and let pi start its empty session there.
-  const currentIsEmpty = !sessionHasMessages && isNewSession(currentSession());
-  const choice = currentIsEmpty ? "new" : await askWorkspaceAction(target);
-  if (!choice || !beginSessionTransition(SESSION_SWITCH_TIMEOUT_MS + LOADING_MAX_MS))
+  if (isWorkspaceOpen(target)) {
+    expandedGroups.add(target);
+    expandedGroupsInitialized = true;
+    saveExpandedGroups();
+    populateSessionMenu();
     return;
-  const epoch = sessionEpoch;
-  let historyLoaded = false;
-  try {
-    const res = await ideRequest(
-      {
-        type: "setWorkspace",
-        path: target,
-        action: choice,
-        ...(choice !== "new" && currentSessionPath
-          ? { sessionPath: currentSessionPath }
-          : {}),
-      },
-      SESSION_SWITCH_TIMEOUT_MS,
-    );
-    if (!isCurrentSession(epoch)) return;
-    if (!res) {
-      // A late move may have removed the old path. Read back the live session
-      // and workspace instead of retrying a destructive operation.
-      workspacePath = null;
-      historyLoaded = await refreshSessions(true);
-      if (isCurrentSession(epoch)) appendSystemBox("warn", t("workspaceChangeTimeout"));
-      return;
-    }
-    const data = res.data as { workspace?: string; sessionPath?: string } | undefined;
-    const nextPath = data?.sessionPath;
-    if (!res.ok || (choice !== "new" && !nextPath)) {
-      // The loader is about to close without rendering history or flushing logs.
-      appendSystemBox(
-        "error",
-        [t("workspaceChangeFailed"), res.error].filter(Boolean).join(" "),
-      );
-      return;
-    }
-    workspacePath = data?.workspace ?? target;
-    workspaceLabel = workspacePath.split(/[\\/]/).pop() ?? "";
-    if (choice === "fork" && nextPath) {
-      historyLoaded = await performSwitchSession(nextPath);
-      return;
-    }
-    // Move already starts pi with --session on the copy. A second switch_session
-    // would load the whole conversation again and could fail after a valid move.
-    const stashedPath = renderedState?.win.path ?? currentSessionPath;
-    stashCurrentThread();
-    if (choice === "move" && stashedPath) threadDomCache.delete(stashedPath);
-    currentSessionPath = nextPath ?? null;
-    renderNativeQueues([], []);
-    if (choice === "move") void persistBrowserSessionUrl();
-    else refreshSessionNotificationOverride();
-    renderedState = null;
-    els.thread.textContent = "";
-    renderedWindowKey = null;
-    historyWindow = null;
-    updateLoadOlderButton();
-    sessionHasMessages = false;
-    historyLoaded = await refreshSessions(choice === "move");
-  } finally {
-    finishSessionTransition(historyLoaded);
   }
+  // opening a folder only adds it to the sidebar whitelist; it does not switch
+  // the active workspace or touch the current session
+  addOpenWorkspace(target);
+  expandedGroups.add(target);
+  expandedGroupsInitialized = true;
+  saveExpandedGroups();
+  await refreshSessionList();
 }
 
 // Replaces ?new=1 with the current session id. The running WebSocket is

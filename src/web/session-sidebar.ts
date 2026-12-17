@@ -13,6 +13,8 @@ export interface SessionSidebarLabels {
   renameSession: string;
   deleteSession: string;
   closeWorkspace: string;
+  newSessionInWorkspace: string;
+  newSessionTitle?: string;
 }
 
 export interface SessionSidebarRenderOptions {
@@ -48,6 +50,7 @@ export function renderSessionSidebar(opts: SessionSidebarRenderOptions): void {
   newBtn.type = "button";
   newBtn.className = "session-item new-session sidebar-new";
   newBtn.dataset.action = "new";
+  newBtn.title = labels.newSessionTitle ?? labels.newSession;
   newBtn.classList.toggle("active", opts.currentIsNew);
   const newLabel = document.createElement("span");
   newLabel.className = "session-item-label";
@@ -61,14 +64,6 @@ export function renderSessionSidebar(opts: SessionSidebarRenderOptions): void {
   newBtn.append(newLabel, newIcon);
   listEl.appendChild(newBtn);
 
-  if (opts.sessions.length === 0 && !opts.currentPath) {
-    const empty = document.createElement("div");
-    empty.className = "session-empty";
-    empty.textContent = labels.noSessions;
-    listEl.appendChild(empty);
-    return;
-  }
-
   const list = [...opts.sessions];
   if (
     opts.currentPath &&
@@ -78,7 +73,8 @@ export function renderSessionSidebar(opts: SessionSidebarRenderOptions): void {
     list.unshift({ path: opts.currentPath, name: labels.newSession });
   }
   const filtered = filterSessions(list, opts.query, opts.labelFor, opts.locale);
-  if (filtered.length === 0) {
+  const searching = opts.query.trim().length > 0;
+  if (searching && filtered.length === 0) {
     const empty = document.createElement("div");
     empty.className = "session-empty";
     empty.textContent = labels.noOptions;
@@ -90,14 +86,27 @@ export function renderSessionSidebar(opts: SessionSidebarRenderOptions): void {
   const groups = new Map<string, SessionInfo[]>();
   for (const s of filtered) {
     const key = groupKey(s.cwd);
+    if (!key || !opts.openWorkspaces.has(key)) continue;
     const bucket = groups.get(key);
     if (bucket) bucket.push(s);
     else groups.set(key, [s]);
   }
+  // open workspaces without any session still appear as empty groups so the
+  // user can start a session there from the group header
+  if (!searching) {
+    for (const key of opts.openWorkspaces) {
+      if (key && !groups.has(key)) groups.set(key, []);
+    }
+  }
+  if (groups.size === 0) {
+    const empty = document.createElement("div");
+    empty.className = "session-empty";
+    empty.textContent = labels.noSessions;
+    listEl.appendChild(empty);
+    return;
+  }
 
-  const searching = opts.query.trim().length > 0;
   for (const [key, items] of groups) {
-    if (!key || !opts.openWorkspaces.has(key)) continue;
     const name = sessionDirectoryName(key) || "…";
     const isCurrent = !!opts.workspacePath && !!key && samePath(key, opts.workspacePath);
     // searching always reveals matching groups
@@ -105,6 +114,7 @@ export function renderSessionSidebar(opts: SessionSidebarRenderOptions): void {
 
     const head = document.createElement("div");
     head.className = "sidebar-group-head";
+    head.classList.toggle("active-workspace", isCurrent);
     const toggle = document.createElement("button");
     toggle.type = "button";
     toggle.className = "sidebar-group-toggle";
@@ -124,6 +134,15 @@ export function renderSessionSidebar(opts: SessionSidebarRenderOptions): void {
     toggle.append(chevron, groupName, count);
     head.appendChild(toggle);
     if (key) {
+      const add = document.createElement("button");
+      add.type = "button";
+      add.className = "sidebar-group-action sidebar-group-new";
+      add.dataset.action = "new-in-group";
+      add.dataset.group = key;
+      add.title = labels.newSessionInWorkspace;
+      add.setAttribute("aria-label", labels.newSessionInWorkspace);
+      add.textContent = "＋";
+      head.appendChild(add);
       const close = document.createElement("button");
       close.type = "button";
       close.className = "sidebar-group-hide";
@@ -136,6 +155,14 @@ export function renderSessionSidebar(opts: SessionSidebarRenderOptions): void {
     listEl.appendChild(head);
 
     if (!expanded) continue;
+
+    if (items.length === 0) {
+      const emptyGroup = document.createElement("div");
+      emptyGroup.className = "session-empty sidebar-group-empty";
+      emptyGroup.textContent = labels.noSessions;
+      listEl.appendChild(emptyGroup);
+      continue;
+    }
 
     for (const s of items) {
       if (opts.currentIsNew && s.path === opts.currentPath) continue;
