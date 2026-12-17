@@ -3401,6 +3401,12 @@ els.sidebarSessions.addEventListener("click", (e) => {
 
 els.sidebarSearch.addEventListener("input", () => populateSidebar());
 
+els.sidebarSessions.addEventListener("pointerover", (e) => {
+  const item = (e.target as HTMLElement).closest<HTMLElement>(".session-item[data-path]");
+  const path = item?.dataset.path;
+  if (path) void prefetchSessionWindow(path);
+});
+
 els.sidebarWorkspace.addEventListener("click", () => {
   void changeWorkspace();
 });
@@ -3535,6 +3541,8 @@ async function deleteSessionFlow(path: string): Promise<void> {
     // Deleting the CURRENT session: switch to a fresh one FIRST, so pi stops
     // writing to the old file before it is unlinked.
     if (isCurrent) {
+      threadDomCache.delete(path);
+      renderedState = null;
       els.thread.textContent = "";
       renderedWindowKey = null;
       historyWindow = null;
@@ -3588,9 +3596,11 @@ async function startNewSession(): Promise<void> {
         typeof res.error === "string" ? res.error : t("sessionSwitchUnknownError"),
       );
     }
+    stashCurrentThread();
     currentSessionPath = null;
     refreshSessionNotificationOverride();
     renderNativeQueues([], []);
+    renderedState = null;
     els.thread.textContent = "";
     renderedWindowKey = null;
     historyWindow = null;
@@ -4836,6 +4846,93 @@ interface HistoryWindowState {
 }
 let historyWindow: HistoryWindowState | null = null;
 let renderedWindowKey: string | null = null;
+
+// Per-session rendered thread DOM cache: switching back to an already rendered,
+// unchanged session swaps the saved nodes in instead of rebuilding the thread.
+interface ThreadDomCacheEntry {
+  win: HistoryWindowState;
+  key: string;
+  nodes: Node[];
+  scrollTop: number;
+}
+const threadDomCache = new Map<string, ThreadDomCacheEntry>();
+const THREAD_DOM_CACHE_LIMIT = 4;
+let renderedState: { win: HistoryWindowState; key: string } | null = null;
+
+function stashCurrentThread(): void {
+  const state = renderedState;
+  if (!state) return;
+  if (state.key !== historyWindowKey(state.win)) return;
+  if (working || compacting) return;
+  const path = state.win.path;
+  const nodes = Array.from(els.thread.childNodes);
+  if (nodes.length === 0) return;
+  for (const node of nodes) node.remove();
+  threadDomCache.delete(path);
+  threadDomCache.set(path, {
+    win: state.win,
+    key: state.key,
+    nodes,
+    scrollTop: els.messages.scrollTop,
+  });
+  while (threadDomCache.size > THREAD_DOM_CACHE_LIMIT) {
+    const oldest = threadDomCache.keys().next().value;
+    if (oldest === undefined) break;
+    threadDomCache.delete(oldest);
+  }
+  renderedState = null;
+}
+
+function tryRestoreThreadFromCache(path: string): boolean {
+  const entry = threadDomCache.get(path);
+  if (!entry) return false;
+  if (renderedState && renderedState.win.path !== path) stashCurrentThread();
+  renderedState = null;
+  els.thread.textContent = "";
+  const fragment = document.createDocumentFragment();
+  for (const node of entry.nodes) fragment.appendChild(node);
+  els.thread.appendChild(fragment);
+  threadDomCache.delete(path);
+  historyWindow = entry.win;
+  renderedWindowKey = entry.key;
+  renderedState = { win: entry.win, key: entry.key };
+  sessionHasMessages = entry.win.messages.some((m) => {
+    const role = (m as { role?: string }).role;
+    return role === "user" || role === "assistant" || role === "custom";
+  });
+  updateLoadOlderButton();
+  cancelPendingFollow();
+  autoFollowSuppressedUntil = performance.now() + 800;
+  els.messages.scrollTop = entry.scrollTop;
+  return true;
+}
+
+// Prefetch session windows on sidebar hover so a click has the data ready.
+const prefetchedWindows = new Map<string, HistoryWindowState>();
+const prefetchInFlight = new Set<string>();
+
+async function prefetchSessionWindow(path: string): Promise<void> {
+  if (!path || path === currentSessionPath) return;
+  if (prefetchedWindows.has(path) || threadDomCache.has(path)) return;
+  if (prefetchInFlight.has(path)) return;
+  prefetchInFlight.add(path);
+  try {
+    const win = await fetchHistoryWindow(path);
+    if (win) {
+      prefetchedWindows.delete(path);
+      prefetchedWindows.set(path, win);
+      while (prefetchedWindows.size > 8) {
+        const oldest = prefetchedWindows.keys().next().value;
+        if (oldest === undefined) break;
+        prefetchedWindows.delete(oldest);
+      }
+    }
+  } catch {
+    // prefetch is best-effort
+  } finally {
+    prefetchInFlight.delete(path);
+  }
+}
 let filePanel: FilePanelController | null = null;
 let templates: TemplatesController | null = null;
 let fileTabs: FileTabsController | null = null;
@@ -4886,7 +4983,12 @@ function renderWindowHistory(
   running = false,
   keepScroll = false,
 ): void {
-  if (keepScroll) cancelPendingFollow();
+  if (keepScroll) {
+    cancelPendingFollow();
+  } else if (renderedState && renderedState.win.path !== win.path) {
+    stashCurrentThread();
+  }
+  threadDomCache.delete(win.path);
   const history = withAgentStopEntries(win.messages, {
     entries: win.entries,
     leafId: win.leafId ?? "",
@@ -4898,6 +5000,7 @@ function renderWindowHistory(
     return role === "user" || role === "assistant" || role === "custom";
   });
   renderedWindowKey = historyWindowKey(win);
+  renderedState = { win, key: renderedWindowKey };
   updateLoadOlderButton();
 }
 
@@ -5094,7 +5197,12 @@ async function loadHistory(): Promise<boolean> {
         loadingHadInteractiveRequest = false;
         interactiveHistoryRetryAvailable = false;
         if (renderedWindowKey !== historyWindowKey(win)) renderWindowHistory(win);
-        else updateLoadOlderButton();
+        else {
+          if (renderedState && renderedState.key === renderedWindowKey) {
+            renderedState.win = win;
+          }
+          updateLoadOlderButton();
+        }
         loaded = true;
         throw { __windowHit: true };
       }
@@ -5340,24 +5448,67 @@ async function reloadBrowserSession(path: string): Promise<void> {
 async function resumeSessionInWorkspace(path: string, folder: string): Promise<void> {
   if (persistentSession) return reloadBrowserSession(path);
   if (!beginSessionTransition()) return;
+  const previousPath = currentSessionPath;
+  const previousWorkspace = workspacePath;
+  const previousLabel = workspaceLabel;
+  let optimistic = false;
   let historyLoaded = false;
+  const revertOptimistic = (): void => {
+    if (!optimistic) return;
+    currentSessionPath = previousPath;
+    workspacePath = previousWorkspace;
+    workspaceLabel = previousLabel;
+    updateDocumentTitle();
+    populateSessionMenu();
+  };
   try {
+    // optimistic paint from DOM cache / prefetched window before the pi restart
+    const prefetched = prefetchedWindows.get(path) ?? null;
+    prefetchedWindows.delete(path);
+    let restored = false;
+    if (threadDomCache.has(path)) restored = tryRestoreThreadFromCache(path);
+    let early: HistoryWindowState | null = restored ? historyWindow : null;
+    if (!restored) {
+      early = prefetched ?? (await fetchHistoryWindow(path));
+      if (early) {
+        historyWindow = early;
+        if (renderedWindowKey !== historyWindowKey(early)) renderWindowHistory(early);
+      }
+    }
+    if (restored || early) {
+      currentSessionPath = path;
+      workspacePath = folder;
+      workspaceLabel = folder.split(/[\\/]/).pop() ?? "";
+      optimistic = true;
+      updateDocumentTitle();
+      populateSessionMenu();
+      if (sessionLoading) endSessionLoading();
+    }
     const res = await ideRequest({
       type: "setWorkspace",
       path: folder,
       action: "resume",
       sessionPath: path,
     });
-    if (!res?.ok) return;
+    if (!res?.ok) {
+      revertOptimistic();
+      return;
+    }
     const workspace =
       (res.data as { workspace?: string } | undefined)?.workspace ?? folder;
     workspacePath = workspace;
     workspaceLabel = workspace.split(/[\\/]/).pop() ?? "";
     currentSessionPath = path;
     sessionHasMessages = false;
+    if (!optimistic) {
+      renderedWindowKey = null;
+      historyWindow = null;
+      updateLoadOlderButton();
+    }
     await refreshSessions(true);
     historyLoaded = true;
   } catch {
+    revertOptimistic();
     // The bridge could not switch/restart: the finally block unlocks the UI.
   } finally {
     finishSessionTransition(historyLoaded);
@@ -5465,10 +5616,14 @@ async function changeWorkspace(): Promise<void> {
     }
     // Move already starts pi with --session on the copy. A second switch_session
     // would load the whole conversation again and could fail after a valid move.
+    const stashedPath = renderedState?.win.path ?? currentSessionPath;
+    stashCurrentThread();
+    if (choice === "move" && stashedPath) threadDomCache.delete(stashedPath);
     currentSessionPath = nextPath ?? null;
     renderNativeQueues([], []);
     if (choice === "move") void persistBrowserSessionUrl();
     else refreshSessionNotificationOverride();
+    renderedState = null;
     els.thread.textContent = "";
     renderedWindowKey = null;
     historyWindow = null;
@@ -5547,6 +5702,14 @@ function reportSessionSwitchFailure(reason: unknown): void {
 }
 
 async function performSwitchSession(path: string): Promise<boolean> {
+  const previousPath = currentSessionPath;
+  let optimistic = false;
+  const revertOptimistic = (): void => {
+    if (!optimistic) return;
+    currentSessionPath = previousPath;
+    updateDocumentTitle();
+    populateSessionMenu();
+  };
   try {
     let info = sessions.find((session) => session.path === path);
     if (!info) {
@@ -5555,16 +5718,40 @@ async function performSwitchSession(path: string): Promise<boolean> {
     }
     const savedModel = info?.model;
 
-    // instant switch: paint the target session from disk (bridge SDK read,
-    // cached by file signature) before the RPC switch completes
-    const early = await fetchHistoryWindow(path);
-    if (early) {
-      historyWindow = early;
-      if (renderedWindowKey !== historyWindowKey(early)) {
-        renderWindowHistory(early);
-        updateDocumentTitle();
+    // instant switch: cached DOM (0ms) or prefetched/disk window, before RPC
+    const prefetched = prefetchedWindows.get(path) ?? null;
+    prefetchedWindows.delete(path);
+    let restoredFromCache = false;
+    if (threadDomCache.has(path)) {
+      restoredFromCache = tryRestoreThreadFromCache(path);
+    }
+    let early: HistoryWindowState | null = restoredFromCache ? historyWindow : null;
+    if (!restoredFromCache) {
+      early = prefetched ?? (await fetchHistoryWindow(path));
+      if (early) {
+        historyWindow = early;
+        if (renderedWindowKey !== historyWindowKey(early)) renderWindowHistory(early);
       }
+    }
+    if (restoredFromCache || early) {
+      currentSessionPath = path;
+      optimistic = true;
+      updateDocumentTitle();
+      populateSessionMenu();
       if (sessionLoading) endSessionLoading();
+    }
+    if (restoredFromCache) {
+      // validate the cached DOM against the current file signature
+      const fresh = prefetched ?? (await fetchHistoryWindow(path));
+      if (fresh && historyWindow && fresh.signature !== historyWindow.signature) {
+        historyWindow = fresh;
+        renderWindowHistory(fresh);
+      } else if (fresh) {
+        historyWindow = fresh;
+        if (renderedState && renderedState.key === renderedWindowKey) {
+          renderedState.win = fresh;
+        }
+      }
     }
 
     const res = await rpcRequest(
@@ -5575,16 +5762,19 @@ async function performSwitchSession(path: string): Promise<boolean> {
     const outcome = sessionSwitchOutcome(res);
     if (outcome === "cancelled") {
       addSystemBox("warn", t("sessionSwitchCancelled"));
+      revertOptimistic();
+      void refreshSessions(true);
       return false;
     }
     if (outcome === "failed") {
       reportSessionSwitchFailure(res.error);
+      revertOptimistic();
+      void refreshSessions(true);
       return false;
     }
     renderNativeQueues([], []);
     currentSessionPath = path;
     persistSessionPath();
-    // keep the previous thread visible until the new history is rendered
     // Refresh get_state after the switch. pi already restored the saved model.
     if (!(await refreshSessions(true))) return false;
     // A model removed from models.json cannot be restored by pi: the switch must
@@ -5594,6 +5784,8 @@ async function performSwitchSession(path: string): Promise<boolean> {
     return true;
   } catch (error) {
     reportSessionSwitchFailure(error);
+    revertOptimistic();
+    void refreshSessions(true);
     return false;
   }
 }
@@ -9712,6 +9904,7 @@ function renderHistory(
   const pendingDialog = inlineDialog?.el;
   trailingToolOutputs.clear();
   finishRunningAgenticBlocks();
+  renderedState = null;
   els.thread.textContent = "";
   activeAgenticBlock = null;
   agenticRunStartedAt = 0;
@@ -11543,9 +11736,11 @@ async function runSessionMutation(
       else appendSystemBox("error", String(res.error ?? t("sessionSwitchUnknownError")));
       return;
     }
+    stashCurrentThread();
     currentSessionPath = null;
     refreshSessionNotificationOverride();
     renderNativeQueues([], []);
+    renderedState = null;
     els.thread.textContent = "";
     renderedWindowKey = null;
     historyWindow = null;
