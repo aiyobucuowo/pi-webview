@@ -11997,7 +11997,9 @@ async function openTreeViewer(): Promise<void> {
   backdrop.appendChild(card);
   document.body.appendChild(backdrop);
 
-  const walk = (nodes: SessionTreeNode[], depth: number): void => {
+  const MAX_TREE_INDENT = 8;
+  let leafRow: HTMLElement | null = null;
+  const walk = (nodes: SessionTreeNode[], indent: number): void => {
     for (const node of nodes) {
       const entry = node.entry ?? {};
       const id = entry.id ?? "";
@@ -12008,7 +12010,9 @@ async function openTreeViewer(): Promise<void> {
       row.className = "tree-row";
       row.classList.toggle("active", isActive);
       row.classList.toggle("leaf", isLeaf);
-      row.style.paddingLeft = `${8 + depth * 14}px`;
+      row.dataset.depth = String(indent);
+      row.style.paddingLeft = `${8 + Math.min(MAX_TREE_INDENT, indent) * 14}px`;
+      if (isLeaf) leafRow = row;
       const main = document.createElement("button");
       main.type = "button";
       main.className = "tree-row-main";
@@ -12035,6 +12039,13 @@ async function openTreeViewer(): Promise<void> {
         void navigateTreeTo(id);
       });
       row.appendChild(main);
+      if ((node.children?.length ?? 0) > 1) {
+        const branch = document.createElement("span");
+        branch.className = "tree-row-branch";
+        branch.textContent = `⑂${node.children!.length}`;
+        branch.title = `${node.children!.length} branches`;
+        main.appendChild(branch);
+      }
       if (preview.badge === "user" && id) {
         const fork = document.createElement("button");
         fork.type = "button";
@@ -12050,10 +12061,17 @@ async function openTreeViewer(): Promise<void> {
         row.appendChild(fork);
       }
       list.appendChild(row);
-      if (node.children?.length) walk(node.children, depth + 1);
+      if (node.children?.length) {
+        // a linear chain does not indent: only real branch points add a level
+        const nextIndent = node.children.length > 1 ? indent + 1 : indent;
+        walk(node.children, nextIndent);
+      }
     }
   };
   walk(roots, 0);
+  requestAnimationFrame(() => {
+    if (leafRow) leafRow.scrollIntoView({ block: "center" });
+  });
 }
 
 async function showSessionInfo(): Promise<void> {

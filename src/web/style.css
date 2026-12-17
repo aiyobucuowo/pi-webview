@@ -1375,7 +1375,7 @@ body.file-tab-active .user-rail {
 .tree-list {
   flex: 1 1 auto;
   min-height: 0;
-  overflow-y: auto;
+  overflow: auto;
   padding: 4px 10px 14px;
   display: flex;
   flex-direction: column;
@@ -1447,6 +1447,15 @@ body.file-tab-active .user-rail {
 }
 .tree-row.active .tree-row-text {
   color: var(--fg);
+}
+.tree-row-branch {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent-text);
+  font-family: var(--font-mono);
+  font-size: calc(10px * var(--font-scale, 1));
 }
 .tree-row-fork {
   flex: 0 0 auto;
