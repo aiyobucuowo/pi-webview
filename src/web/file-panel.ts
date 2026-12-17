@@ -15,22 +15,11 @@ interface DirListing {
   entries: WorkspaceFileEntry[];
 }
 
-interface FileContent {
-  path: string;
-  name: string;
-  kind: "text" | "image" | "binary";
-  size: number;
-  content?: string;
-  dataUrl?: string;
-  truncated?: boolean;
-  markdown?: boolean;
-}
-
 export interface FilePanelDeps {
   request: (req: IdeRequest) => Promise<IdeResponse | null>;
   getWorkspace: () => string | null;
+  openFile: (path: string) => void;
   t: (key: string) => string;
-  renderMarkdown: (text: string) => string;
 }
 
 const PANEL_KEY = "pi-webview-file-panel";
@@ -62,10 +51,6 @@ export function initFilePanel(deps: FilePanelDeps): FilePanelController {
   const titleEl = document.getElementById("file-panel-title") as HTMLSpanElement;
   const rootEl = document.getElementById("file-panel-root") as HTMLDivElement;
   const treeEl = document.getElementById("file-tree") as HTMLDivElement;
-  const fileModal = document.getElementById("file-modal") as HTMLDivElement;
-  const modalName = document.getElementById("file-modal-name") as HTMLSpanElement;
-  const modalBody = document.getElementById("file-modal-body") as HTMLDivElement;
-  const modalClose = document.getElementById("file-modal-close") as HTMLButtonElement;
   const refreshBtn = document.getElementById("file-panel-refresh") as HTMLButtonElement;
   const closeBtn = document.getElementById("file-panel-close") as HTMLButtonElement;
   const toggleBtn = document.getElementById("btn-files") as HTMLButtonElement;
@@ -73,7 +58,6 @@ export function initFilePanel(deps: FilePanelDeps): FilePanelController {
   const expanded = new Set<string>();
   const childrenCache = new Map<string, WorkspaceFileEntry[]>();
   let rootPath: string | null = null;
-  let previewPath: string | null = null;
 
   function setOpen(open: boolean): void {
     panel.hidden = !open;
@@ -89,11 +73,6 @@ export function initFilePanel(deps: FilePanelDeps): FilePanelController {
 
   function isOpen(): boolean {
     return !panel.hidden;
-  }
-
-  function closePreview(): void {
-    previewPath = null;
-    fileModal.hidden = true;
   }
 
   function renderTree(): void {
@@ -169,7 +148,6 @@ export function initFilePanel(deps: FilePanelDeps): FilePanelController {
       rootPath = workspace;
       expanded.clear();
       childrenCache.clear();
-      closePreview();
     }
     rootEl.textContent = rootPath ?? "";
     rootEl.title = rootPath ?? "";
@@ -185,62 +163,6 @@ export function initFilePanel(deps: FilePanelDeps): FilePanelController {
       if (dir !== rootPath) await loadDir(dir);
     }
     renderTree();
-  }
-
-  async function openPreview(path: string): Promise<void> {
-    previewPath = path;
-    modalName.textContent = path.split(/[\\/]/).pop() ?? path;
-    modalBody.textContent = "";
-    const loading = document.createElement("div");
-    loading.className = "file-tree-empty";
-    loading.textContent = deps.t("loading");
-    modalBody.appendChild(loading);
-    fileModal.hidden = false;
-    const res = await deps.request({ type: "readWorkspaceFile", path });
-    if (previewPath !== path) return;
-    modalBody.textContent = "";
-    if (!res?.ok || !res.data || typeof res.data !== "object") {
-      const err = document.createElement("div");
-      err.className = "file-tree-empty";
-      err.textContent = res?.error ?? deps.t("filePanelReadFailed");
-      modalBody.appendChild(err);
-      return;
-    }
-    const file = res.data as FileContent;
-    if (file.kind === "image" && file.dataUrl) {
-      const img = document.createElement("img");
-      img.className = "file-preview-image";
-      img.src = file.dataUrl;
-      img.alt = file.name;
-      modalBody.appendChild(img);
-    } else if (file.kind === "text") {
-      const meta = document.createElement("div");
-      meta.className = "file-preview-meta";
-      meta.textContent = formatBytes(file.size);
-      modalBody.appendChild(meta);
-      if (file.markdown && file.content !== undefined) {
-        const md = document.createElement("div");
-        md.className = "file-preview-markdown";
-        md.innerHTML = deps.renderMarkdown(file.content);
-        modalBody.appendChild(md);
-      } else {
-        const pre = document.createElement("pre");
-        pre.className = "file-preview-text";
-        pre.textContent = file.content ?? "";
-        modalBody.appendChild(pre);
-      }
-      if (file.truncated) {
-        const note = document.createElement("div");
-        note.className = "file-tree-empty";
-        note.textContent = deps.t("filePanelTruncated");
-        modalBody.appendChild(note);
-      }
-    } else {
-      const note = document.createElement("div");
-      note.className = "file-tree-empty";
-      note.textContent = `${deps.t("filePanelBinary")} (${formatBytes(file.size)})`;
-      modalBody.appendChild(note);
-    }
   }
 
   treeEl.addEventListener("click", (e) => {
@@ -261,20 +183,10 @@ export function initFilePanel(deps: FilePanelDeps): FilePanelController {
         }
       }
     } else {
-      void openPreview(path);
+      deps.openFile(path);
     }
   });
 
-  modalClose.addEventListener("click", closePreview);
-  fileModal.addEventListener("click", (e) => {
-    if (e.target === fileModal) closePreview();
-  });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !fileModal.hidden) {
-      e.stopPropagation();
-      closePreview();
-    }
-  });
   refreshBtn.addEventListener("click", () => {
     void refresh();
   });
@@ -286,7 +198,6 @@ export function initFilePanel(deps: FilePanelDeps): FilePanelController {
     toggleBtn.title = deps.t("filePanelTitle");
     refreshBtn.title = deps.t("filePanelRefresh");
     closeBtn.title = deps.t("close");
-    modalClose.title = deps.t("close");
   }
 
   refreshLabels();

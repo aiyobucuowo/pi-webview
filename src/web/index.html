@@ -565,19 +565,6 @@
       </div>
     </div>
 
-    <!-- file quick preview modal -->
-    <div id="file-modal" class="modal-backdrop" hidden>
-      <div class="modal file-modal-dialog">
-        <div class="modal-head">
-          <span id="file-modal-name" class="modal-title"></span>
-          <button id="file-modal-close" class="icon-btn" type="button" title="Chiudi">
-            ✕
-          </button>
-        </div>
-        <div id="file-modal-body" class="file-modal-body"></div>
-      </div>
-    </div>
-
     <!-- prompt template picker -->
     <div id="template-picker" class="modal-backdrop" hidden>
       <div class="modal template-picker-dialog">
@@ -655,6 +642,10 @@
     <!-- VS Code restores the last focused element before native copy/cut/paste.
          Let text selection focus the chat instead of restoring the composer and
          clearing the selection. A negative tabindex adds no extra Tab stop. -->
+    <div id="main-tabs" class="main-tabs" hidden></div>
+    <div id="file-view" class="file-view" hidden>
+      <div id="file-view-body" class="file-view-body"></div>
+    </div>
     <main id="messages" aria-live="polite" tabindex="-1">
       <div id="switch-indicator" class="switch-indicator" hidden>
         <span class="spinner"></span>

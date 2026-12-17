@@ -459,6 +459,8 @@
     "settingsHiddenWorkspacesTitle": "Hidden workspaces",
     "settingsHiddenWorkspacesNote": "Workspaces hidden from the session sidebar. Click a workspace to show it again.",
     "settingsHiddenWorkspacesEmpty": "No hidden workspaces.",
-    "settingsHiddenWorkspacesRestore": "Show workspace: {workspace}"
+    "settingsHiddenWorkspacesRestore": "Show workspace: {workspace}",
+    "chatTab": "Chat",
+    "fileTabClose": "Close tab"
   }
 }

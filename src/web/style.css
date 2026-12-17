@@ -580,17 +580,96 @@ body.sidebar-resizing {
   color: var(--fg-tertiary);
   font-size: calc(12px * var(--font-scale, 1));
 }
-.file-modal-dialog {
-  width: min(880px, 92vw);
-  max-height: 84vh;
+/* --- main-area tabs (chat | file previews) --- */
+.main-tabs {
+  flex: 0 0 auto;
   display: flex;
-  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding: 6px 12px 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  overflow-x: auto;
+  overflow-y: hidden;
 }
-.file-modal-body {
+.main-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  max-width: 220px;
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: transparent;
+  color: var(--fg-secondary);
+  font-size: calc(12.5px * var(--font-scale, 1));
+  cursor: pointer;
+  white-space: nowrap;
+}
+.main-tab:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+.main-tab.active {
+  background: var(--bg);
+  border-color: var(--border);
+  color: var(--fg);
+}
+.main-tab-main {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+.main-tab-close {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-tertiary);
+  font-size: calc(10px * var(--font-scale, 1));
+  cursor: pointer;
+}
+.main-tab-close:hover {
+  background: var(--hover);
+  color: var(--err);
+}
+.file-view {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
-  padding: 12px 16px 18px;
+}
+.file-view-body {
+  padding: 14px 22px 28px;
+  max-width: 100%;
+}
+.file-view-path {
+  margin-bottom: 10px;
+  font-family: var(--font-mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* while a file tab is active the chat, composer and search bar are hidden */
+body.file-tab-active #messages,
+body.file-tab-active footer,
+body.file-tab-active #chat-search,
+body.file-tab-active #steer-panel {
+  display: none !important;
 }
 .file-preview-head {
   display: flex;

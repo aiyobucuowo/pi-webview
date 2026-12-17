@@ -113,6 +113,7 @@ import { openFolderBrowser } from "./folder-browser.ts";
 import { renderSessionSidebar } from "./session-sidebar.ts";
 import { initFilePanel, type FilePanelController } from "./file-panel.ts";
 import { initTemplates, type TemplatesController } from "./templates.ts";
+import { initFileTabs, type FileTabsController } from "./file-tabs.ts";
 import {
   closeInlineDialog,
   configureInlineDialogs,
@@ -2215,6 +2216,7 @@ function applyUiStrings(): void {
   els.filesBtn.title = t("filePanelTitle");
   filePanel?.refreshLabels();
   templates?.refreshLabels();
+  fileTabs?.refreshLabels();
   els.sidebarToggle.title = t("sessions");
   els.sessionSearch.title = t("searchSessionsHint");
   els.lang.title = t("language");
@@ -4467,6 +4469,7 @@ function ensureWorkspaceGroupExpanded(): void {
 function populateSidebar(): void {
   ensureWorkspaceGroupExpanded();
   filePanel?.syncWorkspace();
+  fileTabs?.syncWorkspace(workspacePath);
   // the current workspace and the current session's folder are never hidden
   const keepVisible = [workspacePath, currentSession()?.cwd].filter(
     (entry): entry is string => !!entry,
@@ -4806,6 +4809,7 @@ let historyWindow: HistoryWindowState | null = null;
 let renderedWindowKey: string | null = null;
 let filePanel: FilePanelController | null = null;
 let templates: TemplatesController | null = null;
+let fileTabs: FileTabsController | null = null;
 
 function historyWindowKey(w: HistoryWindowState): string {
   return `${w.path}|${w.signature}|${w.start}`;
@@ -9465,6 +9469,7 @@ function resetRemotePresentation(): void {
 
 // faithful history: text, thinking and CARDS of the used tools (like the live view)
 function renderHistory(messages: unknown[], running = false): void {
+  fileTabs?.switchToChat();
   // The history may arrive while a startup extension is still waiting for
   // input. Rebuilding the thread must not silently discard its live dialog.
   const pendingDialog = inlineDialog?.el;
@@ -12517,8 +12522,14 @@ loadExpandedGroups();
 filePanel = initFilePanel({
   request: (req) => ideRequest(req),
   getWorkspace: () => workspacePath,
+  openFile: (path) => fileTabs?.openFile(path),
   t,
+});
+fileTabs = initFileTabs({
+  request: (req) => ideRequest(req),
+  getWorkspace: () => workspacePath,
   renderMarkdown,
+  t,
 });
 templates = initTemplates({
   t,

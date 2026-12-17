@@ -458,6 +458,8 @@
     "settingsHiddenWorkspacesTitle": "Cartelle nascoste",
     "settingsHiddenWorkspacesNote": "Cartelle nascoste dalla barra delle sessioni. Clicca per mostrarle di nuovo.",
     "settingsHiddenWorkspacesEmpty": "Nessuna cartella nascosta.",
-    "settingsHiddenWorkspacesRestore": "Mostra cartella: {workspace}"
+    "settingsHiddenWorkspacesRestore": "Mostra cartella: {workspace}",
+    "chatTab": "Chat",
+    "fileTabClose": "Chiudi scheda"
   }
 }
