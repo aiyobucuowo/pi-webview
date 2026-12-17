@@ -50,9 +50,9 @@ Do not invent scripts that are not in `package.json`.
   `local-link.ts`, `agent-stop.ts`).
 - `src/web/` — browser UI (`main.ts` plus extracted modules:
   `session-sidebar.ts`, `session-picker.ts`, `session-graph.ts`,
-  `chat-search.ts`, `sidebar-search.ts`, `child-session-viewer.ts`,
-  `child-session-bar.ts`, `message-timestamps.ts`, `file-panel.ts`,
-  `file-tabs.ts`, `templates.ts`,
+  `chat-search.ts`, `sidebar-search.ts`, `speech-ui.ts`,
+  `child-session-viewer.ts`, `child-session-bar.ts`, `message-timestamps.ts`,
+  `file-panel.ts`, `file-tabs.ts`, `templates.ts`,
   `user-rail.ts`, `markdown.ts`, `highlight.ts`, `appearance.ts`,
   `locale/{en,it}.json`, `style.css`, `index.html`).
 - `src/shared/` — tiny helpers shared across modules.
