@@ -24,6 +24,7 @@ import { getTrust } from "./trust.ts";
 export const DEFAULT_CONFIG: UserConfig = {
   theme: "dark",
   quickPhrases: ["继续", "总结一下", "写个测试"],
+  hiddenWorkspaces: [],
   promptTemplates: [],
   palette: "warm",
   fontSize: 14,
@@ -91,6 +92,14 @@ export function readThinkingSettings(
 
 function normalizeTimeFormat(value: unknown): TimeFormat {
   return value === "12" ? "12" : "24";
+}
+
+function normalizeStringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((entry): entry is string => typeof entry === "string")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
 }
 
 function normalizeQuickPhrases(value: unknown): string[] {
@@ -180,6 +189,7 @@ export class ConfigStore {
         palette: normalizePalette(parsed.palette),
         fontSize: normalizeFontSize(parsed.fontSize),
         quickPhrases: normalizeQuickPhrases(parsed.quickPhrases),
+        hiddenWorkspaces: normalizeStringList(parsed.hiddenWorkspaces),
         promptTemplates: normalizePromptTemplates(parsed.promptTemplates),
         timeFormat: normalizeTimeFormat(parsed.timeFormat),
         speechToText: normalizeSpeechToTextConfig(parsed.speechToText),

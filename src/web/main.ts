@@ -335,6 +335,16 @@ const els = {
   sidebarCollapse: document.getElementById("sidebar-collapse") as HTMLButtonElement,
   sidebarSearch: document.getElementById("sidebar-search") as HTMLInputElement,
   sidebarSessions: document.getElementById("sidebar-sessions") as HTMLDivElement,
+  sidebarHidden: document.getElementById("sidebar-hidden") as HTMLButtonElement,
+  hiddenWorkspacesTitle: document.getElementById(
+    "settings-hidden-workspaces-title",
+  ) as HTMLDivElement,
+  hiddenWorkspacesNote: document.getElementById(
+    "settings-hidden-workspaces-note",
+  ) as HTMLDivElement,
+  hiddenWorkspacesList: document.getElementById(
+    "settings-hidden-workspaces-list",
+  ) as HTMLDivElement,
   sidebarResizer: document.getElementById("sidebar-resizer") as HTMLDivElement,
   loadOlder: document.getElementById("load-older") as HTMLButtonElement,
   filesBtn: document.getElementById("btn-files") as HTMLButtonElement,
@@ -1390,6 +1400,7 @@ let allowRemoteNpmUpdates = false;
 let dangerouslyAllowAllNpmScripts = false;
 /** RPC setStatus keys hidden by the user (the only stable source id RPC exposes) */
 let hiddenStatusKeys: string[] = [];
+let hiddenWorkspaces: string[] = [];
 let sessionNotificationsOverride: "desktop" | "vscode" | "off" | undefined;
 let currentSessionSettings: SessionSettings = {};
 let sessionSettingsNeedPersistence = false;
@@ -2321,6 +2332,9 @@ function applyUiStrings(): void {
   els.hiddenStatusTitle.textContent = t("settingsHiddenStatusGroup");
   els.hiddenStatusNote.textContent = t("settingsHiddenStatusNote");
   renderHiddenStatusSettings();
+  els.hiddenWorkspacesTitle.textContent = t("settingsHiddenWorkspacesTitle");
+  els.hiddenWorkspacesNote.textContent = t("settingsHiddenWorkspacesNote");
+  renderHiddenWorkspacesSettings();
   renderSpeechSettings();
   renderSpeechButton();
   updateStatus();
@@ -2390,6 +2404,39 @@ function renderHiddenStatusSettings(): void {
       persistWebviewConfig({ hiddenStatusKeys });
     });
     els.hiddenStatusList.appendChild(restore);
+  }
+}
+
+function normalizeWorkspaceList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((entry): entry is string => typeof entry === "string")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+
+function renderHiddenWorkspacesSettings(): void {
+  els.hiddenWorkspacesList.textContent = "";
+  if (hiddenWorkspaces.length === 0) {
+    const empty = document.createElement("span");
+    empty.className = "hidden-status-empty";
+    empty.textContent = t("settingsHiddenWorkspacesEmpty");
+    els.hiddenWorkspacesList.appendChild(empty);
+    return;
+  }
+  for (const workspace of hiddenWorkspaces) {
+    const restore = document.createElement("button");
+    restore.type = "button";
+    restore.className = "hidden-status-restore";
+    restore.textContent = workspace;
+    restore.title = tpl(t("settingsHiddenWorkspacesRestore"), { workspace });
+    restore.addEventListener("click", () => {
+      hiddenWorkspaces = hiddenWorkspaces.filter((entry) => entry !== workspace);
+      renderHiddenWorkspacesSettings();
+      populateSidebar();
+      persistWebviewConfig({ hiddenWorkspaces });
+    });
+    els.hiddenWorkspacesList.appendChild(restore);
   }
 }
 
@@ -2498,6 +2545,7 @@ async function requestConfig(): Promise<void> {
       cfg.browserToolPermissions,
     );
     hiddenStatusKeys = normalizeHiddenStatusKeys(cfg.hiddenStatusKeys);
+    hiddenWorkspaces = normalizeWorkspaceList(cfg.hiddenWorkspaces);
     applySpeechConfig(cfg.speechToText);
     renderStatusSlots();
     applyUiStrings();
@@ -2519,7 +2567,8 @@ function handleIdeResponse(res: IdeResponse): void {
       "fontSans" in cfg ||
       "fontMono" in cfg ||
       "quickPhrases" in cfg ||
-      "promptTemplates" in cfg
+      "promptTemplates" in cfg ||
+      "hiddenWorkspaces" in cfg
     ) {
       if ("palette" in cfg) palettePref = normalizePalette(cfg.palette);
       if ("fontSans" in cfg) {
@@ -2575,6 +2624,7 @@ function handleIdeResponse(res: IdeResponse): void {
     }
     if (Object.prototype.hasOwnProperty.call(cfg, "hiddenStatusKeys")) {
       hiddenStatusKeys = normalizeHiddenStatusKeys(cfg.hiddenStatusKeys);
+    hiddenWorkspaces = normalizeWorkspaceList(cfg.hiddenWorkspaces);
       renderStatusSlots();
     }
     if (Object.prototype.hasOwnProperty.call(cfg, "speechToText")) {
@@ -3274,6 +3324,18 @@ els.sidebarSessions.addEventListener("click", (e) => {
     populateSidebar();
     return;
   }
+  if (action?.dataset.action === "hide-group") {
+    const group = action.dataset.group ?? "";
+    if (group && !hiddenWorkspaces.some((entry) => samePath(entry, group))) {
+      hiddenWorkspaces = [...hiddenWorkspaces, group];
+      expandedGroups.delete(group);
+      saveExpandedGroups();
+      renderHiddenWorkspacesSettings();
+      persistWebviewConfig({ hiddenWorkspaces });
+      populateSidebar();
+    }
+    return;
+  }
   const item = target.closest<HTMLElement>(".session-item");
   if (!item) return;
   if (item.dataset.action === "new") {
@@ -3302,6 +3364,14 @@ els.sidebarSearch.addEventListener("input", () => populateSidebar());
 
 els.sidebarWorkspace.addEventListener("click", () => {
   void changeWorkspace();
+});
+
+els.sidebarHidden.addEventListener("click", () => {
+  if (hiddenWorkspaces.length === 0) return;
+  hiddenWorkspaces = [];
+  renderHiddenWorkspacesSettings();
+  persistWebviewConfig({ hiddenWorkspaces });
+  populateSidebar();
 });
 
 els.loadOlder.addEventListener("click", () => {
@@ -4397,6 +4467,23 @@ function ensureWorkspaceGroupExpanded(): void {
 function populateSidebar(): void {
   ensureWorkspaceGroupExpanded();
   filePanel?.syncWorkspace();
+  // the current workspace and the current session's folder are never hidden
+  const keepVisible = [workspacePath, currentSession()?.cwd].filter(
+    (entry): entry is string => !!entry,
+  );
+  const stillHidden = hiddenWorkspaces.filter(
+    (entry) => !keepVisible.some((visible) => samePath(visible, entry)),
+  );
+  if (stillHidden.length !== hiddenWorkspaces.length) {
+    hiddenWorkspaces = stillHidden;
+    renderHiddenWorkspacesSettings();
+    persistWebviewConfig({ hiddenWorkspaces });
+  }
+  els.sidebarHidden.hidden = hiddenWorkspaces.length === 0;
+  els.sidebarHidden.textContent = tpl(t("sidebarHiddenWorkspaces"), {
+    n: String(hiddenWorkspaces.length),
+  });
+  els.sidebarHidden.title = hiddenWorkspaces.join("\n");
   els.sidebarWorkspaceIcon.innerHTML = folderIcon();
   els.sidebarWorkspaceLabel.textContent = workspacePath ?? workspaceLabel ?? "—";
   els.sidebarWorkspace.title = workspacePath
@@ -4418,12 +4505,14 @@ function populateSidebar(): void {
       noOptions: t("noOptions"),
       renameSession: t("renameSession"),
       deleteSession: t("deleteSession"),
+      hideWorkspace: t("hideWorkspace"),
     },
     displayLabel: sessionDisplayLabel,
     labelFor: sessionLabel,
     relativeTime,
     icons: { pencil: pencilIcon(), trash: trashIcon() },
     expandedGroups,
+    hiddenWorkspaces: new Set(hiddenWorkspaces),
   });
 }
 

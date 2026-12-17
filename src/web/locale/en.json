@@ -453,6 +453,12 @@
     "templateRequired": "Name and prompt are required",
     "quickPhrasesTitle": "Quick phrases",
     "quickPhrasesNote": "One phrase per line: shown as pills above the composer. Click a pill to insert it.",
-    "quickPhrasesPlaceholder": "继续\n总结一下"
+    "quickPhrasesPlaceholder": "继续\n总结一下",
+    "hideWorkspace": "Hide this workspace from the sidebar (sessions are kept)",
+    "sidebarHiddenWorkspaces": "Hidden workspaces: {n} — show all",
+    "settingsHiddenWorkspacesTitle": "Hidden workspaces",
+    "settingsHiddenWorkspacesNote": "Workspaces hidden from the session sidebar. Click a workspace to show it again.",
+    "settingsHiddenWorkspacesEmpty": "No hidden workspaces.",
+    "settingsHiddenWorkspacesRestore": "Show workspace: {workspace}"
   }
 }

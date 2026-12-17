@@ -12,6 +12,7 @@ export interface SessionSidebarLabels {
   noOptions: string;
   renameSession: string;
   deleteSession: string;
+  hideWorkspace: string;
 }
 
 export interface SessionSidebarRenderOptions {
@@ -30,6 +31,8 @@ export interface SessionSidebarRenderOptions {
   icons: { pencil: string; trash: string };
   /** workspace keys (cwd) whose group is expanded */
   expandedGroups: ReadonlySet<string>;
+  /** workspace keys (cwd) hidden by the user */
+  hiddenWorkspaces: ReadonlySet<string>;
 }
 
 function groupKey(cwd: string | undefined): string {
@@ -94,11 +97,14 @@ export function renderSessionSidebar(opts: SessionSidebarRenderOptions): void {
 
   const searching = opts.query.trim().length > 0;
   for (const [key, items] of groups) {
+    if (key && opts.hiddenWorkspaces.has(key)) continue;
     const name = sessionDirectoryName(key) || "…";
     const isCurrent = !!opts.workspacePath && !!key && samePath(key, opts.workspacePath);
     // searching always reveals matching groups
     const expanded = searching || opts.expandedGroups.has(key);
 
+    const head = document.createElement("div");
+    head.className = "sidebar-group-head";
     const toggle = document.createElement("button");
     toggle.type = "button";
     toggle.className = "sidebar-group-toggle";
@@ -116,7 +122,18 @@ export function renderSessionSidebar(opts: SessionSidebarRenderOptions): void {
     count.className = "sidebar-group-count";
     count.textContent = `(${items.length})`;
     toggle.append(chevron, groupName, count);
-    listEl.appendChild(toggle);
+    head.appendChild(toggle);
+    if (key) {
+      const hide = document.createElement("button");
+      hide.type = "button";
+      hide.className = "sidebar-group-hide";
+      hide.dataset.action = "hide-group";
+      hide.dataset.group = key;
+      hide.title = labels.hideWorkspace;
+      hide.textContent = "✕";
+      head.appendChild(hide);
+    }
+    listEl.appendChild(head);
 
     if (!expanded) continue;
 

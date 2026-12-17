@@ -381,6 +381,65 @@ body:not(.sidebar-open) .sidebar-resizer {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.sidebar-group-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 4px;
+}
+.sidebar-group-head .sidebar-group-toggle {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+.sidebar-group-hide {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-top: 6px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-tertiary);
+  font-size: calc(11px * var(--font-scale, 1));
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity var(--transition),
+    background-color var(--transition),
+    color var(--transition);
+}
+.sidebar-group-head:hover .sidebar-group-hide,
+.sidebar-group-hide:focus-visible {
+  opacity: 1;
+}
+.sidebar-group-hide:hover {
+  background: var(--hover);
+  color: var(--err);
+}
+.sidebar-hidden-btn {
+  flex: 0 0 auto;
+  margin: 0 8px 10px;
+  padding: 5px 8px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-tertiary);
+  font-size: calc(11px * var(--font-scale, 1));
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sidebar-hidden-btn:hover {
+  color: var(--fg-secondary);
+  border-color: var(--border-strong);
+}
 .sidebar-group-toggle {
   display: flex;
   align-items: center;

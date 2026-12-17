@@ -452,6 +452,12 @@
     "templateRequired": "Nome e prompt sono obbligatori",
     "quickPhrasesTitle": "Frasi rapide",
     "quickPhrasesNote": "Una frase per riga: appaiono come pillole sopra l'input. Clicca per inserirla.",
-    "quickPhrasesPlaceholder": "Continua\nRiassumi"
+    "quickPhrasesPlaceholder": "Continua\nRiassumi",
+    "hideWorkspace": "Nascondi questa cartella dalla barra laterale (le sessioni restano)",
+    "sidebarHiddenWorkspaces": "{n} cartelle nascoste — mostra tutte",
+    "settingsHiddenWorkspacesTitle": "Cartelle nascoste",
+    "settingsHiddenWorkspacesNote": "Cartelle nascoste dalla barra delle sessioni. Clicca per mostrarle di nuovo.",
+    "settingsHiddenWorkspacesEmpty": "Nessuna cartella nascosta.",
+    "settingsHiddenWorkspacesRestore": "Mostra cartella: {workspace}"
   }
 }

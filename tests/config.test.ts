@@ -62,6 +62,7 @@ test("ConfigStore: default, patch e persistenza", () => {
       palette: "warm",
       fontSize: 14,
       quickPhrases: ["继续", "总结一下", "写个测试"],
+      hiddenWorkspaces: [],
       promptTemplates: [],
       historyLimit: 120,
       statsBarPosition: "above",
