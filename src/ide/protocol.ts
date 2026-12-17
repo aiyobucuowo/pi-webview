@@ -348,6 +348,9 @@ export interface IdeResponse {
 
 export type ThemePreference = "light" | "dark" | "system";
 
+/** Dark color palette preset (standalone appearance setting). */
+export type PaletteId = "warm" | "cool" | "terminal";
+
 /** where the stats bar (context gauge + extension slots) lives */
 export type StatsBarPosition = "above" | "below" | "topbar";
 
@@ -448,6 +451,12 @@ export interface TrustResult {
 
 export interface UserConfig {
   theme: ThemePreference;
+  /** dark palette preset (default "warm") */
+  palette?: PaletteId;
+  /** UI font preference: preset id ("default" | "wenkai" | "system") or a raw CSS font-family stack */
+  fontSans?: string;
+  /** code/mono font preference: preset id ("default" | "system") or a raw CSS font-family stack */
+  fontMono?: string;
   locale?: LocaleId;
   /** max number of messages shown in history (resume and runtime) */
   historyLimit?: number;

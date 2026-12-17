@@ -1,24 +1,17 @@
 {
-  "name": "@magiusche/pi-webview",
+  "name": "pi-webview",
   "version": "0.10.2",
-  "description": "WebView UI for the pi coding agent: standalone, Chrome Side Panel and IDE companions",
+  "description": "Standalone web UI shell for the pi coding agent",
   "type": "module",
   "license": "MIT",
-  "author": "Magius(CHE)",
-  "homepage": "https://github.com/MagiusCHE/pi-webview",
   "keywords": [
-    "pi-package",
-    "pi-extension",
     "pi",
     "webview",
-    "ide",
-    "vscode",
-    "chrome",
-    "side-panel"
+    "web-ui"
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/MagiusCHE/pi-webview"
+    "url": "git+https://github.com/aiyobucuowo/pi-webview.git"
   },
   "bin": {
     "piw": "dist/piw.js",
@@ -26,16 +19,7 @@
   },
   "files": [
     "dist",
-    "companion",
     "README.md",
-    "CHANGELOG.md",
-    "PRIVACY.md",
     "LICENSE"
-  ],
-  "pi": {
-    "extensions": [
-      "./dist/extension.js"
-    ],
-    "image": "https://raw.githubusercontent.com/MagiusCHE/pi-webview/main/media/pi-webview-preview.jpg"
-  }
+  ]
 }

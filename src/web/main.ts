@@ -72,8 +72,16 @@ import {
   type UiAction,
 } from "../ide/events.ts";
 import { applyTheme, watchThemeChanges } from "./theme.ts";
+import {
+  applyAppearance,
+  normalizePalette,
+  FONT_SANS_PRESETS,
+  FONT_MONO_PRESETS,
+  isPresetFont,
+} from "./appearance.ts";
 import type {
   StatsBarPosition,
+  PaletteId,
   ThemePreference,
   UpdateAvailable,
 } from "../ide/protocol.ts";
@@ -100,6 +108,16 @@ import {
 } from "./session-picker.ts";
 import { thinkingPaintDecision } from "./thinking-render.ts";
 import { openFolderBrowser } from "./folder-browser.ts";
+import { renderSessionSidebar } from "./session-sidebar.ts";
+import {
+  closeInlineDialog,
+  configureInlineDialogs,
+  inlineConfirm,
+  inlineDialog,
+  inlineDialogCard,
+  inlinePrompt,
+  inlineSelect,
+} from "./inline-dialogs.ts";
 import {
   canFinishSessionLoading,
   isUnanswerableStartupRequest,
@@ -144,6 +162,26 @@ import { ChatSearch } from "./chat-search.ts";
 import { SessionRecovery } from "./session-recovery.ts";
 import { recoverableStatuses } from "../ide/extension-ui-state.ts";
 import { renderAnsiToHtml, statusTooltipText, stripAnsi } from "./ansi.ts";
+import {
+  collapseFooterBindings,
+  configureCollapseFooterUi,
+  enhanceCollapsible,
+  enhanceCollapseFooters,
+  refreshCollapseFooters,
+  discardCollapseFooters,
+  observeChatBlocks,
+  scheduleCollapseFooterUpdate,
+} from "./collapse-footer-ui.ts";
+import {
+  cleanConsoleText,
+  diffStats,
+  fmtK,
+  fmtToolTime,
+  formatProviderError,
+  parseTs,
+  writeLinesFromArgs,
+  type DiffStats,
+} from "./format.ts";
 import {
   streamedToolFilePath,
   streamedToolPath,
@@ -291,6 +329,15 @@ const els = {
   sessionFilters: document.getElementById("session-filters") as HTMLDivElement,
   sessionSearch: document.getElementById("session-search") as HTMLInputElement,
   sessionItems: document.getElementById("session-items") as HTMLDivElement,
+  sidebar: document.getElementById("session-sidebar") as HTMLElement,
+  sidebarTitle: document.getElementById("sidebar-title") as HTMLSpanElement,
+  sidebarNew: document.getElementById("sidebar-new") as HTMLButtonElement,
+  sidebarCollapse: document.getElementById("sidebar-collapse") as HTMLButtonElement,
+  sidebarSearch: document.getElementById("sidebar-search") as HTMLInputElement,
+  sidebarFilters: document.getElementById("sidebar-filters") as HTMLDivElement,
+  sidebarSessions: document.getElementById("sidebar-sessions") as HTMLDivElement,
+  sidebarBackdrop: document.getElementById("sidebar-backdrop") as HTMLDivElement,
+  sidebarToggle: document.getElementById("btn-sidebar") as HTMLButtonElement,
   settingsBtn: document.getElementById("btn-settings") as HTMLButtonElement,
   reload: document.getElementById("btn-reload") as HTMLButtonElement,
   updatePi: document.getElementById("btn-update-pi") as HTMLButtonElement,
@@ -497,6 +544,50 @@ const els = {
   settingsApply: document.getElementById("settings-apply") as HTMLButtonElement,
   settingsApplyHint: document.getElementById("settings-apply-hint") as HTMLSpanElement,
   themeRow: document.querySelector(".theme-row") as HTMLDivElement,
+  palette: document.getElementById("settings-palette") as HTMLSelectElement,
+  paletteLabel: document.getElementById("settings-palette-label") as HTMLLabelElement,
+  paletteWarm: document.getElementById("settings-palette-warm") as HTMLOptionElement,
+  paletteCool: document.getElementById("settings-palette-cool") as HTMLOptionElement,
+  paletteTerminal: document.getElementById(
+    "settings-palette-terminal",
+  ) as HTMLOptionElement,
+  fontSans: document.getElementById("settings-font-sans") as HTMLSelectElement,
+  fontSansLabel: document.getElementById("settings-font-sans-label") as HTMLLabelElement,
+  fontSansDefault: document.getElementById(
+    "settings-font-sans-default",
+  ) as HTMLOptionElement,
+  fontSansWenkai: document.getElementById("settings-font-sans-wenkai") as HTMLOptionElement,
+  fontSansSystem: document.getElementById("settings-font-sans-system") as HTMLOptionElement,
+  fontSansCustomOpt: document.getElementById(
+    "settings-font-sans-custom-opt",
+  ) as HTMLOptionElement,
+  fontSansCustomRow: document.getElementById(
+    "settings-font-sans-custom-row",
+  ) as HTMLDivElement,
+  fontSansCustomLabel: document.getElementById(
+    "settings-font-sans-custom-label",
+  ) as HTMLLabelElement,
+  fontSansCustom: document.getElementById(
+    "settings-font-sans-custom",
+  ) as HTMLInputElement,
+  fontMono: document.getElementById("settings-font-mono") as HTMLSelectElement,
+  fontMonoLabel: document.getElementById("settings-font-mono-label") as HTMLLabelElement,
+  fontMonoDefault: document.getElementById(
+    "settings-font-mono-default",
+  ) as HTMLOptionElement,
+  fontMonoSystem: document.getElementById("settings-font-mono-system") as HTMLOptionElement,
+  fontMonoCustomOpt: document.getElementById(
+    "settings-font-mono-custom-opt",
+  ) as HTMLOptionElement,
+  fontMonoCustomRow: document.getElementById(
+    "settings-font-mono-custom-row",
+  ) as HTMLDivElement,
+  fontMonoCustomLabel: document.getElementById(
+    "settings-font-mono-custom-label",
+  ) as HTMLLabelElement,
+  fontMonoCustom: document.getElementById(
+    "settings-font-mono-custom",
+  ) as HTMLInputElement,
   newChat: document.getElementById("btn-new-chat") as HTMLButtonElement,
   thinkingBlocks: document.getElementById("btn-thinking-blocks") as HTMLButtonElement,
   thread: document.getElementById("thread") as HTMLElement,
@@ -1250,7 +1341,12 @@ const THEME_KEY: Record<ThemePreference, string> = {
   dark: "themeDark",
 };
 
-let themePref: ThemePreference = "system";
+let themePref: ThemePreference = "dark";
+/** dark palette preset (appearance setting, default warm) */
+let palettePref: PaletteId = "warm";
+/** font preferences: preset id or raw CSS font-family stack */
+let fontSansPref: string | undefined;
+let fontMonoPref: string | undefined;
 // clock format of the transcript timestamps: global preference, 24-hour default
 let timeFormatPref: TimeFormat = "24";
 
@@ -1990,6 +2086,43 @@ function updateThemeButtons(): void {
   }
 }
 
+function applyAppearancePrefs(): void {
+  applyAppearance({ palette: palettePref, fontSans: fontSansPref, fontMono: fontMonoPref });
+}
+
+function updateAppearanceControls(): void {
+  els.palette.value = normalizePalette(palettePref);
+  const sansPreset = isPresetFont(fontSansPref, FONT_SANS_PRESETS);
+  els.fontSans.value = sansPreset ? (fontSansPref ?? "default") : "custom";
+  els.fontSansCustomRow.hidden = sansPreset;
+  els.fontSansCustom.value = sansPreset ? "" : (fontSansPref ?? "");
+  const monoPreset = isPresetFont(fontMonoPref, FONT_MONO_PRESETS);
+  els.fontMono.value = monoPreset ? (fontMonoPref ?? "default") : "custom";
+  els.fontMonoCustomRow.hidden = monoPreset;
+  els.fontMonoCustom.value = monoPreset ? "" : (fontMonoPref ?? "");
+}
+
+function setPalettePref(palette: PaletteId): void {
+  palettePref = normalizePalette(palette);
+  applyAppearancePrefs();
+  updateAppearanceControls();
+  persistWebviewConfig({ palette: palettePref });
+}
+
+function setFontSansPref(pref: string | undefined): void {
+  fontSansPref = pref;
+  applyAppearancePrefs();
+  updateAppearanceControls();
+  persistWebviewConfig({ fontSans: fontSansPref });
+}
+
+function setFontMonoPref(pref: string | undefined): void {
+  fontMonoPref = pref;
+  applyAppearancePrefs();
+  updateAppearanceControls();
+  persistWebviewConfig({ fontMono: fontMonoPref });
+}
+
 function setThemePref(pref: ThemePreference): void {
   themePref = pref;
   applyTheme(themePref);
@@ -2034,10 +2167,33 @@ function applyUiStrings(): void {
   els.reload.title = t("reload");
   els.sessionBtn.title = t("sessions");
   els.sessionSearch.placeholder = t("searchSessions");
+  els.sidebarTitle.textContent = t("sessions");
+  els.sidebarSearch.placeholder = t("searchSessions");
+  els.sidebarSearch.title = t("searchSessionsHint");
+  els.sidebarNew.title = t("newSession");
+  els.sidebarToggle.title = t("sessions");
   els.sessionSearch.title = t("searchSessionsHint");
   els.lang.title = t("language");
   els.bootLoaderText.textContent = t("loading");
   els.langLabel.textContent = t("language");
+  els.paletteLabel.textContent = t("settingsPalette");
+  els.paletteWarm.textContent = t("settingsPaletteWarm");
+  els.paletteCool.textContent = t("settingsPaletteCool");
+  els.paletteTerminal.textContent = t("settingsPaletteTerminal");
+  els.fontSansLabel.textContent = t("settingsFontSans");
+  els.fontSansDefault.textContent = t("settingsFontSansDefault");
+  els.fontSansWenkai.textContent = t("settingsFontSansWenkai");
+  els.fontSansSystem.textContent = t("settingsFontSansSystem");
+  els.fontSansCustomOpt.textContent = t("settingsFontCustom");
+  els.fontSansCustomLabel.textContent = t("settingsFontSansCustom");
+  els.fontSansCustom.placeholder = t("settingsFontCustomHint");
+  els.fontMonoLabel.textContent = t("settingsFontMono");
+  els.fontMonoDefault.textContent = t("settingsFontMonoDefault");
+  els.fontMonoSystem.textContent = t("settingsFontMonoSystem");
+  els.fontMonoCustomOpt.textContent = t("settingsFontCustom");
+  els.fontMonoCustomLabel.textContent = t("settingsFontMonoCustom");
+  els.fontMonoCustom.placeholder = t("settingsFontCustomHint");
+  updateAppearanceControls();
   els.timeFormatLabel.textContent = t("timeFormat");
   els.timeFormat.title = t("timeFormat");
   els.timeFormat24.textContent = t("timeFormat24");
@@ -2259,6 +2415,13 @@ async function requestConfig(): Promise<void> {
       themePref = cfg.theme;
       applyTheme(themePref);
     }
+    palettePref = normalizePalette(cfg.palette);
+    fontSansPref =
+      typeof cfg.fontSans === "string" && cfg.fontSans ? cfg.fontSans : undefined;
+    fontMonoPref =
+      typeof cfg.fontMono === "string" && cfg.fontMono ? cfg.fontMono : undefined;
+    applyAppearancePrefs();
+    updateAppearanceControls();
     timeFormatPref = cfg.timeFormat === "12" ? "12" : "24";
     els.timeFormat.value = timeFormatPref;
     refreshMessageTimestamps();
@@ -2311,6 +2474,13 @@ function handleIdeResponse(res: IdeResponse): void {
       themePref = cfg.theme;
       applyTheme(themePref);
     }
+    palettePref = normalizePalette(cfg.palette);
+    fontSansPref =
+      typeof cfg.fontSans === "string" && cfg.fontSans ? cfg.fontSans : undefined;
+    fontMonoPref =
+      typeof cfg.fontMono === "string" && cfg.fontMono ? cfg.fontMono : undefined;
+    applyAppearancePrefs();
+    updateAppearanceControls();
     timeFormatPref = cfg.timeFormat === "12" ? "12" : "24";
     els.timeFormat.value = timeFormatPref;
     refreshMessageTimestamps();
@@ -3033,6 +3203,62 @@ els.sessionItems.addEventListener("click", (e) => {
   }
 });
 
+// sidebar: delegated clicks (same actions as the dropdown)
+els.sidebarSessions.addEventListener("click", (e) => {
+  const target = e.target as HTMLElement;
+  const action = target.closest<HTMLButtonElement>("[data-action]");
+  const item = target.closest<HTMLElement>(".session-item");
+  if (!item) return;
+  if (item.dataset.action === "new") {
+    if (!!currentSessionPath && isNewSession(currentSession())) return;
+    void startNewSession();
+    if (window.innerWidth <= 860) setSidebarOpen(false);
+    return;
+  }
+  if (!item.dataset.path) return;
+  if (action?.dataset.action === "rename") {
+    void renameSessionFlow(item.dataset.path);
+    return;
+  }
+  if (action?.dataset.action === "delete") {
+    void deleteSessionFlow(item.dataset.path);
+    return;
+  }
+  if (target.closest(".session-item-main")) {
+    if (item.dataset.path === currentSessionPath) return;
+    void pickSession(item.dataset.path);
+    if (window.innerWidth <= 860) setSidebarOpen(false);
+  }
+});
+
+els.sidebarFilters.addEventListener("click", (e) => {
+  const btn = (e.target as HTMLElement).closest<HTMLButtonElement>(".filter-btn");
+  if (!btn) return;
+  if (btn.dataset.action === "browse") {
+    void changeWorkspace();
+    return;
+  }
+  if (!btn.dataset.role) return;
+  filterMode = btn.dataset.role === "all" ? "all" : "folder";
+  void refreshSessions();
+});
+
+els.sidebarSearch.addEventListener("input", () => populateSidebar());
+
+els.sidebarNew.addEventListener("click", () => {
+  if (!!currentSessionPath && isNewSession(currentSession())) return;
+  void startNewSession();
+  if (window.innerWidth <= 860) setSidebarOpen(false);
+});
+
+els.sidebarCollapse.addEventListener("click", () => setSidebarOpen(false));
+
+els.sidebarToggle.addEventListener("click", () => {
+  setSidebarOpen(!document.body.classList.contains("sidebar-open"));
+});
+
+els.sidebarBackdrop.addEventListener("click", () => setSidebarOpen(false));
+
 // --- rename / delete session (dropdown) ------------------------------------
 
 // dialog with prefilled text field: Enter applies, Escape cancels
@@ -3322,6 +3548,40 @@ for (const btn of els.themeRow.querySelectorAll<HTMLButtonElement>(".theme-btn")
     setThemePref((btn.dataset.themePref as ThemePreference | undefined) ?? "system");
   });
 }
+
+els.palette.addEventListener("change", () => {
+  setPalettePref(normalizePalette(els.palette.value));
+});
+
+els.fontSans.addEventListener("change", () => {
+  const value = els.fontSans.value;
+  if (value === "custom") {
+    updateAppearanceControls();
+    els.fontSansCustom.focus();
+    return;
+  }
+  setFontSansPref(value === "default" ? undefined : value);
+});
+
+els.fontSansCustom.addEventListener("change", () => {
+  const stack = els.fontSansCustom.value.trim();
+  setFontSansPref(stack || undefined);
+});
+
+els.fontMono.addEventListener("change", () => {
+  const value = els.fontMono.value;
+  if (value === "custom") {
+    updateAppearanceControls();
+    els.fontMonoCustom.focus();
+    return;
+  }
+  setFontMonoPref(value === "default" ? undefined : value);
+});
+
+els.fontMonoCustom.addEventListener("change", () => {
+  const stack = els.fontMonoCustom.value.trim();
+  setFontMonoPref(stack || undefined);
+});
 
 els.lang.addEventListener("change", () => {
   if (isLocaleId(els.lang.value)) {
@@ -3913,6 +4173,7 @@ function populateSessionMenu(): void {
       els.sessionItems.appendChild(item);
     }
   }
+  populateSidebar();
   const cur = currentSession();
   els.sessionBtn.textContent = cur
     ? sessionDisplayLabel(cur)
@@ -3920,6 +4181,63 @@ function populateSessionMenu(): void {
       ? t("newSession")
       : t("noSessions");
   updateDocumentTitle();
+}
+
+// --- persistent session sidebar ---------------------------------------------
+
+const SIDEBAR_KEY = "pi-webview-sidebar";
+
+function setSidebarOpen(open: boolean, persist = true): void {
+  document.body.classList.toggle("sidebar-open", open);
+  if (persist) {
+    try {
+      localStorage.setItem(SIDEBAR_KEY, open ? "1" : "0");
+    } catch {
+      // localStorage unavailable
+    }
+  }
+}
+
+function initSidebarState(): void {
+  let stored: string | null = null;
+  try {
+    stored = localStorage.getItem(SIDEBAR_KEY);
+  } catch {
+    stored = null;
+  }
+  const open = stored !== null ? stored === "1" : window.innerWidth > 860;
+  setSidebarOpen(open, false);
+}
+
+function populateSidebar(): void {
+  renderSessionSidebar({
+    listEl: els.sidebarSessions,
+    filtersEl: els.sidebarFilters,
+    sessions,
+    currentPath: currentSessionPath,
+    currentSession: currentSession(),
+    currentIsNew: !!currentSessionPath && isNewSession(currentSession()),
+    workspacePath,
+    workspaceLabel,
+    filterMode,
+    query: els.sidebarSearch.value,
+    locale: currentLocale,
+    labels: {
+      sessions: t("sessions"),
+      newSession: t("newSession"),
+      all: t("all"),
+      noSessions: t("noSessions"),
+      noOptions: t("noOptions"),
+      renameSession: t("renameSession"),
+      deleteSession: t("deleteSession"),
+      chooseFolder: t("chooseFolder"),
+    },
+    displayLabel: sessionDisplayLabel,
+    labelFor: sessionLabel,
+    relativeTime,
+    icons: { folder: folderIcon(), pencil: pencilIcon(), trash: trashIcon() },
+    showBrowse: !runtime.isVsCode && !runtime.isIDE,
+  });
 }
 
 // current label reused by box and browser title
@@ -4948,329 +5266,7 @@ function scrollToBottom(force = false): void {
   });
 }
 
-interface CollapseFooterBinding {
-  root: HTMLElement;
-  header: HTMLElement;
-  body: HTMLElement;
-  footerHost: HTMLElement;
-  footer: HTMLElement;
-  expanded: () => boolean;
-  collapse: () => void;
-  resizeObserver: ResizeObserver;
-  mutationObserver: MutationObserver;
-  frame: number | null;
-}
 
-const collapseFooterBindings = new Map<HTMLElement, CollapseFooterBinding>();
-const COLLAPSIBLE_SELECTOR =
-  "details.tool-card, details.session-card, .thinking-card, .agentic-thinking-card";
-
-function repeatedCollapseHeaderParts(header: HTMLElement): string[] {
-  const parts: string[] = [];
-  for (const child of header.children) {
-    if (child.matches(".collapse-footer")) continue;
-    if (child.classList.contains("agentic-thinking-counts")) {
-      for (const count of child.querySelectorAll<HTMLElement>(
-        ":scope > .agentic-thinking-count",
-      )) {
-        parts.push(
-          joinCollapseHeaderParts(
-            Array.from(count.children, (item) => item.textContent ?? ""),
-          ),
-        );
-      }
-      continue;
-    }
-    const text = (child.textContent ?? "").replace(/\s+/g, " ").trim();
-    if (text) parts.push(text);
-  }
-  return parts;
-}
-
-function cloneCollapseHeaderChild(child: Element): Element | null {
-  if (child.matches(".collapse-footer")) return null;
-  const copy = child.cloneNode(true) as Element;
-  for (const identified of copy.querySelectorAll<HTMLElement>("[id]")) {
-    identified.removeAttribute("id");
-  }
-  copy.removeAttribute("id");
-  return copy;
-}
-
-function sameCloneShape(target: Node, source: Node): boolean {
-  if (target.nodeType !== source.nodeType) return false;
-  if (target instanceof Element && source instanceof Element) {
-    return (
-      target.tagName === source.tagName && target.namespaceURI === source.namespaceURI
-    );
-  }
-  return true;
-}
-
-function syncClonedNode(target: Node, source: Node): void {
-  if (target.nodeType === Node.TEXT_NODE && source.nodeType === Node.TEXT_NODE) {
-    if (target.textContent !== source.textContent)
-      target.textContent = source.textContent;
-    return;
-  }
-  if (!(target instanceof Element) || !(source instanceof Element)) return;
-  for (const attribute of Array.from(target.attributes)) {
-    if (!source.hasAttribute(attribute.name)) target.removeAttribute(attribute.name);
-  }
-  for (const attribute of Array.from(source.attributes)) {
-    if (target.getAttribute(attribute.name) !== attribute.value) {
-      target.setAttribute(attribute.name, attribute.value);
-    }
-  }
-  const targets = Array.from(target.childNodes);
-  const sources = Array.from(source.childNodes);
-  if (
-    targets.length !== sources.length ||
-    targets.some((node, index) => !sameCloneShape(node, sources[index]!))
-  ) {
-    target.replaceChildren(...sources.map((node) => node.cloneNode(true)));
-    return;
-  }
-  for (let index = 0; index < targets.length; index += 1) {
-    syncClonedNode(targets[index]!, sources[index]!);
-  }
-}
-
-function wireCollapseFooterActions(binding: CollapseFooterBinding): void {
-  const sourceButtons = Array.from(binding.header.querySelectorAll("button"));
-  const clonedButtons = Array.from(binding.footer.querySelectorAll("button"));
-  for (let index = 0; index < clonedButtons.length; index += 1) {
-    const clone = clonedButtons[index]!;
-    const source = sourceButtons[index];
-    clone.onclick = (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      source?.click();
-    };
-  }
-}
-
-function syncCollapseFooterHeader(binding: CollapseFooterBinding): string {
-  binding.footer.className = `collapse-footer ${Array.from(binding.header.classList).join(" ")}`;
-  let icon = binding.footer.querySelector<HTMLElement>(":scope > .collapse-footer-icon");
-  if (!icon) {
-    icon = document.createElement("span");
-    icon.className = "collapse-footer-icon";
-    icon.innerHTML = arrowUpIcon();
-    binding.footer.prepend(icon);
-  }
-  const sources = Array.from(binding.header.children)
-    .map(cloneCollapseHeaderChild)
-    .filter((child): child is Element => child !== null);
-  const targets = Array.from(binding.footer.children).filter((child) => child !== icon);
-  for (let index = 0; index < sources.length; index += 1) {
-    const source = sources[index]!;
-    const target = targets[index];
-    if (!target) {
-      binding.footer.appendChild(source);
-    } else if (!sameCloneShape(target, source)) {
-      target.replaceWith(source);
-    } else {
-      syncClonedNode(target, source);
-    }
-  }
-  for (const extra of targets.slice(sources.length)) extra.remove();
-  wireCollapseFooterActions(binding);
-  return joinCollapseHeaderParts(repeatedCollapseHeaderParts(binding.header));
-}
-
-function updateCollapseFooter(binding: CollapseFooterBinding): void {
-  binding.frame = null;
-  if (!binding.root.isConnected) {
-    binding.resizeObserver.disconnect();
-    binding.mutationObserver.disconnect();
-    collapseFooterBindings.delete(binding.root);
-    return;
-  }
-  // Streaming content can be appended after the footer. Keep the collapse
-  // control at the actual bottom of the expanded section.
-  if (binding.footerHost.lastElementChild !== binding.footer) {
-    binding.footerHost.appendChild(binding.footer);
-  }
-  const headerText = syncCollapseFooterHeader(binding) || t("collapseSection");
-  const title = t("collapseSection");
-  binding.footer.title = title;
-  binding.footer.setAttribute("aria-label", `${title}: ${headerText}`);
-  const rootFontSize = Number.parseFloat(
-    getComputedStyle(document.documentElement).fontSize,
-  );
-  const visibleFooterHeight = binding.footer.hidden ? 0 : binding.footer.offsetHeight;
-  binding.footer.hidden = !shouldShowCollapseFooter(
-    binding.expanded(),
-    binding.root.scrollHeight,
-    visibleFooterHeight,
-    Number.isFinite(rootFontSize) ? rootFontSize : 16,
-  );
-}
-
-function scheduleCollapseFooterUpdate(binding: CollapseFooterBinding): void {
-  if (binding.frame !== null) return;
-  binding.frame = requestAnimationFrame(() => updateCollapseFooter(binding));
-}
-
-function enhanceCollapsible(root: HTMLElement): void {
-  if (collapseFooterBindings.has(root)) return;
-  let header: HTMLElement | null = null;
-  let body: HTMLElement | null = null;
-  let footerHost: HTMLElement | null = null;
-  let expanded: (() => boolean) | null = null;
-  let collapse: (() => void) | null = null;
-
-  if (root instanceof HTMLDetailsElement) {
-    header = root.querySelector<HTMLElement>(":scope > summary");
-    // A tool can append args, output and diff as separate body sections over
-    // time. Observe the complete <details> and keep the footer after all of
-    // them, rather than binding it to only the first .code-block.
-    body = root;
-    footerHost = root;
-    expanded = () => root.open;
-    collapse = () => {
-      root.open = false;
-    };
-  } else if (root.classList.contains("agentic-thinking-card")) {
-    header = root.querySelector<HTMLElement>(":scope > .agentic-thinking-head");
-    body = root.querySelector<HTMLElement>(":scope > .agentic-thinking-body");
-    footerHost = root;
-    expanded = () => !body?.hidden;
-    collapse = () => {
-      if (body) setThinkingBodyExpanded(body, false);
-      updateThinkingBlocksButton();
-    };
-  } else {
-    header = root.querySelector<HTMLElement>(":scope > .thinking-head");
-    body = root.querySelector<HTMLElement>(":scope > .thinking-content");
-    footerHost = body;
-    // Thoughts inside Agentic thinking are intentionally always expanded and
-    // are controlled by the parent Agentic block, not by a nested footer.
-    if (header?.getAttribute("role") !== "button") return;
-    expanded = () => !body?.hidden;
-    collapse = () => {
-      if (body) setThinkingBodyExpanded(body, false);
-      updateThinkingBlocksButton();
-    };
-  }
-  if (!header || !body || !footerHost || !expanded || !collapse) return;
-
-  const footer = document.createElement("div");
-  footer.className = "collapse-footer";
-  footer.classList.add(...header.classList);
-  footer.hidden = true;
-  footer.tabIndex = 0;
-  footer.setAttribute("role", "button");
-
-  const mutationObserver = new MutationObserver((records) => {
-    if (
-      records.every((record) =>
-        record.target instanceof Node ? footer.contains(record.target) : false,
-      )
-    ) {
-      return;
-    }
-    scheduleCollapseFooterUpdate(binding);
-  });
-  const resizeObserver = new ResizeObserver(() => scheduleCollapseFooterUpdate(binding));
-  const binding: CollapseFooterBinding = {
-    root,
-    header,
-    body,
-    footerHost,
-    footer,
-    expanded,
-    collapse,
-    resizeObserver,
-    mutationObserver,
-    frame: null,
-  };
-  collapseFooterBindings.set(root, binding);
-  const collapseFromFooter = (): void => {
-    binding.footer.hidden = true;
-    binding.collapse();
-    binding.header.focus({ preventScroll: true });
-    scheduleCollapseFooterUpdate(binding);
-  };
-  footer.addEventListener("click", (event) => {
-    if ((event.target as Element | null)?.closest("button, a")) return;
-    event.preventDefault();
-    event.stopPropagation();
-    collapseFromFooter();
-  });
-  footer.addEventListener("keydown", (event) => {
-    if (event.target !== footer || (event.key !== "Enter" && event.key !== " ")) return;
-    event.preventDefault();
-    event.stopPropagation();
-    collapseFromFooter();
-  });
-  footerHost.appendChild(footer);
-  mutationObserver.observe(header, {
-    childList: true,
-    subtree: true,
-    characterData: true,
-  });
-  mutationObserver.observe(body, {
-    childList: true,
-    subtree: true,
-    characterData: true,
-    attributes: true,
-    attributeFilter: root instanceof HTMLDetailsElement ? ["hidden", "open"] : ["hidden"],
-  });
-  if (root instanceof HTMLDetailsElement) {
-    root.addEventListener("toggle", () => scheduleCollapseFooterUpdate(binding));
-  }
-  resizeObserver.observe(root);
-  scheduleCollapseFooterUpdate(binding);
-}
-
-function enhanceCollapseFooters(node: Node): void {
-  if (!(node instanceof HTMLElement)) return;
-  if (node.matches(COLLAPSIBLE_SELECTOR)) enhanceCollapsible(node);
-  for (const root of node.querySelectorAll<HTMLElement>(COLLAPSIBLE_SELECTOR)) {
-    enhanceCollapsible(root);
-  }
-}
-
-function refreshCollapseFooters(): void {
-  for (const binding of collapseFooterBindings.values()) {
-    scheduleCollapseFooterUpdate(binding);
-  }
-}
-
-function discardCollapseFooters(node: Node): void {
-  if (!(node instanceof HTMLElement)) return;
-  for (const [root, binding] of collapseFooterBindings) {
-    if (root !== node && !node.contains(root)) continue;
-    if (binding.frame !== null) cancelAnimationFrame(binding.frame);
-    binding.resizeObserver.disconnect();
-    binding.mutationObserver.disconnect();
-    collapseFooterBindings.delete(root);
-  }
-}
-
-// Adding a chat block and filling it are separate operations throughout the
-// renderer. Observe all structural additions so a block completed after
-// addMsg() still keeps the viewport at the bottom. The same pass discovers
-// every collapsible chat section and installs its long-content footer.
-const chatBlockObserver = new MutationObserver((records) => {
-  let elementAdded = false;
-  for (const record of records) {
-    for (const node of record.addedNodes) {
-      if (node.nodeType !== Node.ELEMENT_NODE) continue;
-      elementAdded = true;
-      enhanceCollapseFooters(node);
-      if (node instanceof HTMLElement) observeToolOutputPreviews(node);
-    }
-    for (const node of record.removedNodes) {
-      discardCollapseFooters(node);
-      if (node instanceof HTMLElement) discardToolOutputPreviews(node);
-    }
-  }
-  if (elementAdded) scrollToBottom();
-});
-chatBlockObserver.observe(els.thread, { childList: true, subtree: true });
 
 // ResizeObserver also covers late layout growth such as images, fonts and
 // expanded Markdown content.
@@ -6385,232 +6381,6 @@ function handleExtensionUiRequest(evt: RpcEvent): void {
 
 // selection modal (pi extension, ctx.ui.select): option list with
 // keyboard ↑/↓ + Enter, Esc/outside click = cancel
-// --- extension dialogs INLINE at the bottom of the chat ---------------------
-// The user must be able to READ the chat and history while answering: the
-// dialog (select/confirm/input from extension_ui_request) is a block at the
-// end of the thread, not an overlay modal. One request at a time (the
-// extensions ask sequentially); Esc or ✕ = cancel.
-// At the answer the block COLLAPSES into a tool card (like edit/write): a
-// single ellipsis row with the answer and the seconds timer at the end.
-let inlineDialog: { el: HTMLElement; cancel: () => void } | null = null;
-
-function closeInlineDialog(): void {
-  const d = inlineDialog;
-  if (!d) return;
-  inlineDialog = null;
-  d.cancel();
-}
-
-// base card of the inline dialog (title + live timer + ✕ + body), at the end
-// of the thread. dismiss() = cancel (no card); collapse() = answer: the card
-// becomes the compact tool row (name + ellipsis answer + frozen timer).
-function inlineDialogCard(
-  title: string,
-  body: HTMLElement,
-  onCancel: () => void,
-): {
-  el: HTMLElement;
-  dismiss: () => void;
-  collapse: (answer: string) => void;
-} {
-  const wrapper = addMsg("status");
-  wrapper.className = "msg status inline-dialog-msg";
-  const card = document.createElement("div");
-  card.className = "inline-dialog";
-  const head = document.createElement("div");
-  head.className = "inline-dialog-head";
-  const titleEl = document.createElement("div");
-  titleEl.className = "inline-dialog-title";
-  titleEl.innerHTML = renderMarkdown(title || "…");
-  enhanceCodeBlocks(titleEl);
-  const x = document.createElement("button");
-  x.type = "button";
-  x.className = "inline-dialog-x";
-  x.textContent = "✕";
-  x.title = t("cancel");
-  x.addEventListener("click", onCancel);
-  head.append(titleEl, x);
-  card.append(head, body);
-  wrapper.appendChild(card);
-  // FORCES the autoscroll: it is a question awaiting an answer — it must be
-  // seen even if the user was reading the history above (addMsg uses
-  // stickToBottom and would not tear the view away)
-  scrollToBottom(true);
-  const cleanup = () => {
-    document.removeEventListener("keydown", esc, true);
-  };
-  const dismiss = () => {
-    cleanup();
-    wrapper.remove();
-  };
-  // answer: do NOT create a second card — update the real tool card
-  // (the toolcall_start one, finalized by pi with the result) and remove
-  // the dialog block. One single box, with the answer in the ellipsis row
-  // and the timer at the end (the real card already runs it until tool_call_end).
-  const collapse = (answer: string) => {
-    cleanup();
-    // ask_user: update the card of the current question and close (one card
-    // per question, row → answer)
-    if (collapseAskUserAnswer(answer)) {
-      wrapper.remove();
-      return;
-    }
-    const cards = Array.from(wrapper.parentElement?.querySelectorAll(".tool-card") ?? []);
-    let target: HTMLElement | null = null;
-    for (const c of cards) {
-      if (c.querySelector(".tool-name")?.textContent === "ask_user") {
-        target = c as HTMLElement;
-      }
-    }
-    if (target) {
-      const args = target.querySelector<HTMLElement>(".tool-args");
-      // multi-question in the same call: append to the row (separator ·)
-      const wasAnswered = target.dataset.answered === "true";
-      target.dataset.answered = "true";
-      if (args) {
-        const text = answer || "—";
-        args.textContent = wasAnswered ? `${args.textContent} · ${text}` : ` ${text}`;
-        args.title = answer;
-      }
-      wrapper.remove();
-      return;
-    }
-    // fallback (dialog without a tool card): create the compact row in the wrapper
-    const d = document.createElement("details");
-    d.className = "tool-card";
-    const s = document.createElement("summary");
-    const name = document.createElement("span");
-    name.className = "tool-name";
-    name.textContent = "ask_user";
-    const args2 = document.createElement("span");
-    args2.className = "tool-args";
-    args2.textContent = answer || "—";
-    args2.title = answer;
-    s.append(name, args2);
-    // expandable body: question + answer (like the args of the other tools)
-    const cb = document.createElement("div");
-    cb.className = "code-block";
-    const ch = document.createElement("div");
-    ch.className = "code-header";
-    const label = document.createElement("span");
-    label.className = "code-label";
-    label.textContent = "ask_user";
-    ch.appendChild(label);
-    const pre = document.createElement("pre");
-    pre.textContent = title ? `${title}\n→ ${answer ?? ""}` : (answer ?? "");
-    cb.append(ch, pre);
-    d.append(s, cb);
-    wrapper.replaceChildren(d);
-  };
-  const esc = (e: KeyboardEvent) => {
-    if (e.key === "Escape") {
-      e.stopPropagation();
-      onCancel();
-    }
-  };
-  document.addEventListener("keydown", esc, true);
-  return { el: wrapper, dismiss, collapse };
-}
-
-// selection with options (ctx.ui.select / ask_user)
-function inlineSelect(title: string, options: string[]): Promise<string | undefined> {
-  return new Promise((resolve) => {
-    closeInlineDialog();
-    let settled = false;
-    const finish = (v: string | undefined) => {
-      if (settled) return;
-      settled = true;
-      inlineDialog = null;
-      if (v === undefined) dialog.dismiss();
-      else dialog.collapse(v);
-      resolve(v);
-    };
-    const body = document.createElement("div");
-    body.className = "inline-dialog-options";
-    for (const opt of options) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "inline-dialog-option";
-      b.textContent = opt;
-      b.addEventListener("click", () => finish(opt));
-      body.appendChild(b);
-    }
-    if (options.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "pop-empty";
-      empty.textContent = t("noOptions");
-      body.appendChild(empty);
-    }
-    const dialog = inlineDialogCard(title, body, () => finish(undefined));
-    inlineDialog = { el: dialog.el, cancel: () => finish(undefined) };
-  });
-}
-
-// confirmation (ctx.ui.confirm)
-function inlineConfirm(message: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    closeInlineDialog();
-    let settled = false;
-    const finish = (v: boolean) => {
-      if (settled) return;
-      settled = true;
-      inlineDialog = null;
-      if (!v) dialog.dismiss();
-      else dialog.collapse(t("ok"));
-      resolve(v);
-    };
-    const body = document.createElement("div");
-    body.className = "inline-dialog-options inline-dialog-confirm";
-    const ok = document.createElement("button");
-    ok.type = "button";
-    ok.className = "btn inline-dialog-ok";
-    ok.textContent = t("ok");
-    ok.addEventListener("click", () => finish(true));
-    body.appendChild(ok);
-    const dialog = inlineDialogCard(message, body, () => finish(false));
-    inlineDialog = { el: dialog.el, cancel: () => finish(false) };
-  });
-}
-
-// text input (ctx.ui.input / editor / "Other" of ask_user)
-function inlinePrompt(prefill: string, title: string): Promise<string | null> {
-  return new Promise((resolve) => {
-    closeInlineDialog();
-    let settled = false;
-    const finish = (v: string | null) => {
-      if (settled) return;
-      settled = true;
-      inlineDialog = null;
-      if (v === null) dialog.dismiss();
-      else dialog.collapse(v);
-      resolve(v);
-    };
-    const body = document.createElement("div");
-    body.className = "inline-dialog-prompt";
-    const input = document.createElement("textarea");
-    input.className = "inline-dialog-input";
-    input.rows = 2;
-    input.placeholder = title || t("dialogPlaceholder");
-    input.value = prefill;
-    const send = document.createElement("button");
-    send.type = "button";
-    send.className = "btn inline-dialog-ok";
-    send.textContent = t("send");
-    send.addEventListener("click", () => finish(input.value));
-    body.append(input, send);
-    const dialog = inlineDialogCard(title, body, () => finish(null));
-    inlineDialog = { el: dialog.el, cancel: () => finish(null) };
-    // Enter = send, Shift+Enter = new line
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey) {
-        e.preventDefault();
-        finish(input.value);
-      }
-    });
-    input.focus();
-  });
-}
-
 function renderStatusSlots(): void {
   els.statsSlots.textContent = "";
   for (const [key, text] of statusSlots) {
@@ -6679,11 +6449,6 @@ let contextStats: {
   percent: number | null;
 } | null = null;
 
-function fmtK(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1000) return `${(n / 1000).toFixed(1)}K`;
-  return String(n);
-}
 
 function renderContextGauge(): void {
   // after the compact pi does not know the tokens until a response arrives:
@@ -7486,13 +7251,6 @@ const toolCardsById = new Map<string, HTMLElement>();
 
 const toolTimers = new Map<HTMLElement, ToolTimerState>();
 
-function fmtToolTime(ms: number): string {
-  // below one second shows the real milliseconds (3ms, 142ms): the 0.0s
-  // rounding was hiding real but extremely fast operations
-  if (ms < 1000) return `${Math.max(1, Math.round(ms))}ms`;
-  const s = ms / 1000;
-  return s >= 10 ? `${Math.round(s)}s` : `${s.toFixed(1)}s`;
-}
 
 type ToolTimerState = {
   startedAt: number;
@@ -7770,13 +7528,6 @@ function prepareAskUserCards(): void {
 }
 
 // message timestamp (epoch ms number or ISO string), 0 if missing/invalid
-function parseTs(msg: unknown): number {
-  const raw = (msg as { timestamp?: unknown }).timestamp;
-  if (typeof raw === "number") return raw;
-  if (typeof raw !== "string") return 0;
-  const t = Date.parse(raw);
-  return Number.isNaN(t) ? 0 : t;
-}
 
 function extractTextContent(content: unknown): string {
   return displayMessageContent(content).text;
@@ -7865,37 +7616,7 @@ function renderShellResultExitCode(
 // followed by “+” lines is an in-place MODIFICATION (counted once), otherwise
 // pure addition/removal counts.
 
-interface DiffStats {
-  added: number;
-  removed: number;
-  modified: number;
-}
 
-function diffStats(diff: string): DiffStats {
-  let added = 0;
-  let removed = 0;
-  let modified = 0;
-  let pendingRemoved = 0;
-  let pendingAdded = 0;
-  const flush = (): void => {
-    if (pendingRemoved > 0 && pendingAdded > 0) {
-      // group of lines replaced in place: counted as a modification
-      modified += Math.max(pendingRemoved, pendingAdded);
-    } else {
-      added += pendingAdded;
-      removed += pendingRemoved;
-    }
-    pendingRemoved = 0;
-    pendingAdded = 0;
-  };
-  for (const line of diff.split(/\r?\n/)) {
-    if (line.startsWith("+")) pendingAdded++;
-    else if (line.startsWith("-")) pendingRemoved++;
-    else flush(); // context or header: closes the current group
-  }
-  flush();
-  return { added, removed, modified };
-}
 
 // badge in the card summary, BEFORE the timer, separated by muted pipes
 function renderToolDiff(card: HTMLElement, diff: string): void {
@@ -7925,11 +7646,6 @@ function renderToolDiff(card: HTMLElement, diff: string): void {
 // lines of the write content: the "content" value in the args (\n escaped).
 // ATTENTION: the model emits "content": "..." (space after the colon)
 // and the content can contain \" (escaped quotes) — whitespace-tolerant regex
-function writeLinesFromArgs(argsJson: string): number {
-  const m = argsJson.match(/"content"\s*:\s*"((?:[^"\\\\]|\\\\.)*)"/);
-  const content = m?.[1] ?? "";
-  return content ? (content.match(/\\n/g) ?? []).length + 1 : 0;
-}
 
 // +N badge of the written lines (write has no diff from pi: we compute it)
 function renderWriteLines(card: HTMLElement, lines: number): void {
@@ -8542,48 +8258,10 @@ function renderRpcEvent(evt: RpcEvent): void {
 // stray control chars — the terminal protocol pi writes must not reach the
 // chat as garbage. Also strips UNTERMINATED OSC (sequence cut by the line
 // split before its BEL) and stray BEL bytes.
-function cleanConsoleText(text: string): string {
-  return stripAnsi(text)
-    .replace(/\u001b\][^\u0007\u001b]*$/g, "") // unterminated OSC tail
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
-    .trim();
-}
 
 // "Error: 503: {\"type\":\"server_error\",\"message\":\"…\"}" →
 // "503 Server error: …" — parse the provider error JSON and render it
 // readable: <code> <type with spaces and capitalized>: <message>
-function formatProviderError(text: string): string {
-  // the JSON blob can be anywhere: `500: {…}`, `Error: 500: {…}` or embedded
-  // in a longer line like `Retrying (1/3) in 2.0s — 500: {…}` → take the
-  // first {...} span and try to parse it
-  const start = text.indexOf("{");
-  if (start < 0) return text;
-  const end = text.lastIndexOf("}");
-  if (end <= start) return text;
-  let data: { type?: unknown; message?: unknown };
-  try {
-    data = JSON.parse(text.slice(start, end + 1)) as {
-      type?: unknown;
-      message?: unknown;
-    };
-  } catch {
-    return text;
-  }
-  if (typeof data.message !== "string" || data.message === "") return text;
-  // type: capitalized, underscores → spaces ("rate_limit" → "Rate limit")
-  const type =
-    typeof data.type === "string"
-      ? data.type.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase())
-      : "";
-  const formatted = type ? `${type}: ${data.message}` : data.message;
-  // keep what comes before the JSON (code and/or retry info): `500`,
-  // `Retrying (1/3) in 2.0s — 500`, … → `… . <Type>: <message>`
-  const prefix = text
-    .slice(0, start)
-    .replace(/[\s:—–-]+$/, "") // trailing separators before the JSON
-    .replace(/^Error:\s*/, ""); // avoid a doubled "Error:"
-  return prefix ? `${prefix}. ${formatted}` : formatted;
-}
 
 function appendAgentStopEvent(): void {
   const wrapper = addMsg("status");
@@ -12632,6 +12310,22 @@ function renderDemo(): void {
 // immediate theme/strings init (at module scope): in the VS Code webview
 // without this the text would stay with the default color (black on the IDE bg)
 applyTheme(themePref);
+applyAppearancePrefs();
+initSidebarState();
+configureInlineDialogs({
+  addMsg,
+  enhanceCodeBlocks,
+  scrollToBottom,
+  collapseAskUserAnswer,
+});
+configureCollapseFooterUi({
+  setThinkingBodyExpanded,
+  updateThinkingBlocksButton,
+  observeToolOutputPreviews,
+  discardToolOutputPreviews,
+  scrollToBottom,
+});
+observeChatBlocks(els.thread);
 applyUiStrings();
 
 async function boot(): Promise<void> {

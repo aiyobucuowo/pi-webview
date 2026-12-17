@@ -26,8 +26,12 @@ test("inline code uses the VS Code chip geometry", () => {
 // The tokens must keep reading the theme variables: in the IDE the chip color
 // stays the user's own textPreformat color, the fallback is standalone-only.
 test("inline code colors come from the theme with a standalone fallback", () => {
-  const fg = css.match(/--inline-code-fg: ([^;]+);/g) ?? [];
-  const bg = css.match(/--inline-code-bg: ([^;]+);/g) ?? [];
+  const fg = (css.match(/--inline-code-fg: ([^;]+);/g) ?? []).filter((token) =>
+    token.includes("var(--vscode-"),
+  );
+  const bg = (css.match(/--inline-code-bg: ([^;]+);/g) ?? []).filter((token) =>
+    token.includes("var(--vscode-"),
+  );
   assert.equal(fg.length, 2, "one token per theme (dark + light)");
   assert.equal(bg.length, 2, "one token per theme (dark + light)");
   const [darkFg, lightFg] = fg;
@@ -36,8 +40,8 @@ test("inline code colors come from the theme with a standalone fallback", () => 
   for (const token of [darkFg, lightFg, darkBg, lightBg]) {
     assert.match(token, /var\(--vscode-textPreformat-(foreground|background), /);
   }
-  assert.match(darkFg, /#cc7d5e/, "dark fallback stays in the terracotta accent");
-  assert.match(darkBg, /rgb\(255 255 255 \/ 0\.07\)/);
+  assert.match(darkFg, /#e08a5b/, "dark fallback stays in the warm accent");
+  assert.match(darkBg, /rgb\(255 235 210 \/ 0\.07\)/);
   assert.match(lightFg, /#a8552f/, "light fallback is a darker terracotta (AA)");
   assert.match(lightBg, /rgb\(0 0 0 \/ 0\.05\)/);
 });

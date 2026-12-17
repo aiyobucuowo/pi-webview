@@ -1,72 +1,15 @@
 {
   "name": "pi-webview",
-  "displayName": "pi-webview",
   "version": "0.10.2",
-  "description": "WebView UI for the pi coding agent: standalone, Chrome Side Panel and IDE companions",
-  "publisher": "magiusche",
-  "icon": "media/icon.png",
+  "description": "Standalone web UI shell for the pi coding agent",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/MagiusCHE/pi-webview"
+    "url": "git+https://github.com/aiyobucuowo/pi-webview.git"
   },
   "type": "module",
   "engines": {
-    "node": ">=22.6.0",
-    "vscode": "^1.90.0"
-  },
-  "main": "dist/extension/extension.cjs",
-  "activationEvents": [
-    "onStartupFinished",
-    "onView:piWebview",
-    "onCommand:pi-webview.newChat"
-  ],
-  "contributes": {
-    "viewsContainers": {
-      "activitybar": [
-        {
-          "id": "pi-webview",
-          "title": "pi",
-          "icon": "media/icon.png"
-        }
-      ]
-    },
-    "views": {
-      "pi-webview": [
-        {
-          "type": "webview",
-          "id": "piWebview",
-          "name": "pi",
-          "icon": "media/icon.png"
-        }
-      ]
-    },
-    "commands": [
-      {
-        "command": "pi-webview.attachSelection",
-        "title": "pi: Attach selection",
-        "icon": {
-          "light": "media/icon-light.png",
-          "dark": "media/icon-dark.png"
-        }
-      },
-      {
-        "command": "pi-webview.focus",
-        "title": "pi: Open chat",
-        "icon": {
-          "light": "media/icon-light.png",
-          "dark": "media/icon-dark.png"
-        }
-      }
-    ],
-    "menus": {
-      "editor/title": [
-        {
-          "command": "pi-webview.focus",
-          "group": "navigation"
-        }
-      ]
-    }
+    "node": ">=22.6.0"
   },
   "scripts": {
     "preinstall": "node tools/check-package-manager.mjs",
@@ -74,22 +17,14 @@
     "dev:bridge": "node --watch src/bridge/index.ts --debug",
     "dev:web": "vite",
     "build": "vite build",
-    "compile": "node tools/build-extension.mjs",
-    "watch:extension": "esbuild src/adapters/vscode/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension/extension.cjs --watch",
     "start": "pnpm build && node src/bridge/index.ts --serve dist/web --open",
     "test": "node --test \"tests/**/*.test.ts\"",
     "test:watch": "node --test --watch \"tests/**/*.test.ts\"",
     "smoke": "node tools/smoke.mjs",
-    "smoke:chrome": "pnpm package:chrome && node tools/smoke-chrome.mjs",
-    "package": "pnpm compile && vsce package --out dist/pi-webview.vsix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "tsc --noEmit",
-    "package:vscode": "node tools/build-ide-vsix.mjs",
-    "package:chrome": "node tools/build-chrome-extension.mjs",
-    "package:pi": "pnpm package:vscode && pnpm package:visualstudio && pnpm package:chrome && node tools/build-addon.mjs",
-    "release": "node tools/release.mjs",
-    "package:visualstudio": "pnpm build && node tools/build-vs-vsix.mjs"
+    "package:pi": "pnpm build && node tools/build-addon.mjs"
   },
   "dependencies": {
     "dompurify": "^3.4.14",
@@ -101,9 +36,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
-    "@types/vscode": "^1.125.0",
     "@types/ws": "^8.5.13",
-    "@vscode/vsce": "^3.9.2",
     "esbuild": "^0.25.12",
     "prettier": "^3.4.0",
     "typescript": "^5.7.0",

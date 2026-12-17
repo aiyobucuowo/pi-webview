@@ -13,23 +13,10 @@
 }
 
 :root {
-  --font-sans: var(
-    --vscode-font-family,
-    system-ui,
-    -apple-system,
-    "Segoe UI",
-    Roboto,
-    "Inter",
-    sans-serif
-  );
-  --font-mono: var(
-    --vscode-editor-font-family,
-    ui-monospace,
-    "JetBrains Mono",
-    "Fira Code",
-    "Cascadia Code",
-    monospace
-  );
+  --font-sans: "Fira Code", "LXGW WenKai Screen", ui-sans-serif, system-ui,
+    -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "Fira Code", "LXGW WenKai Screen", ui-monospace, SFMono-Regular,
+    Menlo, Consolas, monospace;
   --radius-sm: 6px;
   --radius-md: 8px;
   --radius-lg: 12px;
@@ -40,26 +27,26 @@
 /* --- standalone fallback: dark theme --- */
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: var(--vscode-editor-background, #131518);
-  --surface: var(--vscode-sideBar-background, #141618);
-  --surface-elevated: var(--vscode-menu-background, #26282b);
-  --input-bg: var(--vscode-input-background, #101214);
-  --fg: var(--vscode-foreground, #f1f3f5);
-  --fg-secondary: var(--vscode-descriptionForeground, #c2c8d0);
-  --fg-tertiary: var(--vscode-disabledForeground, #8b929c);
-  --border: var(--vscode-panel-border, rgb(255 255 255 / 0.13));
-  --border-strong: var(--vscode-input-border, rgb(255 255 255 / 0.22));
-  --accent: var(--vscode-focusBorder, #cc7d5e);
-  --accent-text: var(--vscode-textLink-foreground, #cc7d5e);
-  --accent-solid: var(--vscode-button-background, #cc7d5e);
-  --accent-fg: var(--vscode-button-foreground, #1b1d1f);
-  --hover: var(--vscode-list-hoverBackground, rgb(255 255 255 / 0.07));
-  --code-bg: var(--vscode-textCodeBlock-background, #0d0f11);
+  --bg: var(--vscode-editor-background, #181614);
+  --surface: var(--vscode-sideBar-background, #201d1a);
+  --surface-elevated: var(--vscode-menu-background, #2b2723);
+  --input-bg: var(--vscode-input-background, #1d1a17);
+  --fg: var(--vscode-foreground, #f2ece3);
+  --fg-secondary: var(--vscode-descriptionForeground, #bdb2a4);
+  --fg-tertiary: var(--vscode-disabledForeground, #857b6f);
+  --border: var(--vscode-panel-border, rgb(255 235 210 / 0.10));
+  --border-strong: var(--vscode-input-border, rgb(255 235 210 / 0.20));
+  --accent: var(--vscode-focusBorder, #e08a5b);
+  --accent-text: var(--vscode-textLink-foreground, #e08a5b);
+  --accent-solid: var(--vscode-button-background, #e08a5b);
+  --accent-fg: var(--vscode-button-foreground, #1a1512);
+  --hover: var(--vscode-list-hoverBackground, rgb(255 235 210 / 0.06));
+  --code-bg: var(--vscode-textCodeBlock-background, #131110);
   /* Inline code chip. VS Code injects the same rule into every webview from
      its default styles (theme-driven); standalone and the Chrome panel need
      it explicitly, so the tokens mirror those variables with coded fallbacks. */
-  --inline-code-fg: var(--vscode-textPreformat-foreground, #cc7d5e);
-  --inline-code-bg: var(--vscode-textPreformat-background, rgb(255 255 255 / 0.07));
+  --inline-code-fg: var(--vscode-textPreformat-foreground, #e08a5b);
+  --inline-code-bg: var(--vscode-textPreformat-background, rgb(255 235 210 / 0.07));
   --ok: var(--vscode-charts-green, #7bd88f);
   --update-ok: var(--vscode-charts-blue, #5aa9e6);
   --warn: var(--vscode-charts-yellow, #f0c674);
@@ -72,10 +59,10 @@
   /* system box levels: FIXED colors, WCAG AA (≥4.5:1) on the dark surface */
   --level-err-text: #f48771; /* VS Code editorError foreground */
   --level-warn-text: #cca700; /* VS Code editorWarning foreground */
-  --user-bubble: var(--vscode-input-background, #232629);
+  --user-bubble: var(--vscode-input-background, #2a2521);
   /* ANSI palette (16 colors) harmonized with the dark theme: used for the
      extension slots when they send colored text (e.g. setStatus) */
-  --ansi-0: #14161a;
+  --ansi-0: #1b1815;
   --ansi-1: #e06c75;
   --ansi-2: #7bd88f;
   --ansi-3: #f0c674;
@@ -91,6 +78,52 @@
   --ansi-13: #d2a4ff;
   --ansi-14: #5eead4;
   --ansi-15: #ffffff;
+}
+
+
+/* --- dark palette presets (appearance setting) --- */
+/* default (data-palette="warm") is the warm dark token set above */
+:root[data-theme="dark"][data-palette="cool"] {
+  --bg: #0b0c0f;
+  --surface: #101115;
+  --surface-elevated: #181b21;
+  --input-bg: #0d0e12;
+  --fg: #eceef2;
+  --fg-secondary: #a3a9b5;
+  --fg-tertiary: #6a7180;
+  --border: rgb(255 255 255 / 0.08);
+  --border-strong: rgb(255 255 255 / 0.16);
+  --accent: #7c8cff;
+  --accent-text: #9aa5ff;
+  --accent-solid: #7c8cff;
+  --accent-fg: #0b0c0f;
+  --hover: rgb(255 255 255 / 0.06);
+  --code-bg: #0e1014;
+  --inline-code-fg: #9aa5ff;
+  --inline-code-bg: rgb(255 255 255 / 0.06);
+  --user-bubble: #181b22;
+  --ansi-0: #14161a;
+}
+:root[data-theme="dark"][data-palette="terminal"] {
+  --bg: #050706;
+  --surface: #0a0e0b;
+  --surface-elevated: #101a13;
+  --input-bg: #070c08;
+  --fg: #c8f7d4;
+  --fg-secondary: #7ec894;
+  --fg-tertiary: #4c8a61;
+  --border: rgb(80 255 140 / 0.16);
+  --border-strong: rgb(80 255 140 / 0.35);
+  --accent: #3ef07a;
+  --accent-text: #3ef07a;
+  --accent-solid: #3ef07a;
+  --accent-fg: #041007;
+  --hover: rgb(62 240 122 / 0.10);
+  --code-bg: #030504;
+  --inline-code-fg: #3ef07a;
+  --inline-code-bg: rgb(62 240 122 / 0.08);
+  --user-bubble: #0d1a12;
+  --ansi-0: #07120b;
 }
 
 /* --- standalone fallback: light theme --- */
@@ -162,7 +195,7 @@ body {
 
 body {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font-sans);
@@ -193,6 +226,94 @@ body {
 button {
   font-family: var(--font-sans);
   font-size: 15px;
+}
+
+
+/* --- persistent session sidebar --- */
+#app-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.session-sidebar {
+  flex: 0 0 252px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+}
+body:not(.sidebar-open) .session-sidebar {
+  display: none;
+}
+.sidebar-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 8px 8px 12px;
+}
+.sidebar-title {
+  flex: 1 1 auto;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-tertiary);
+}
+.sidebar-search-wrap {
+  padding: 0 8px 8px;
+}
+.pop-search.sidebar-search {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+}
+.sidebar-sessions {
+  flex: 1 1 auto;
+  padding: 4px 6px 10px;
+  overflow-y: auto;
+}
+.sidebar-group-title {
+  padding: 10px 8px 4px;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sidebar-new {
+  margin-bottom: 4px;
+  border: 1px dashed var(--border);
+}
+.sidebar-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / 0.45);
+  z-index: 70;
+}
+.sidebar-toggle {
+  flex: 0 0 auto;
+  margin-right: 4px;
+}
+@media (max-width: 860px) {
+  .session-sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 272px;
+    z-index: 80;
+    box-shadow: 0 0 32px rgb(0 0 0 / 0.5);
+  }
+  body.sidebar-open .sidebar-backdrop {
+    display: block;
+  }
 }
 
 /* --- header --- */
@@ -1338,7 +1459,7 @@ header {
 }
 .agentic-thinking-body {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   gap: 3px;
   padding: 9px;
   border-top: 1px solid var(--border);

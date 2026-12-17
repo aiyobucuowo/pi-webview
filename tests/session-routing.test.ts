@@ -109,7 +109,7 @@ test("a large history is not silently treated as a new session on timeout", () =
 });
 
 test("hosts compact history metadata before sending it across the UI transport", () => {
-  for (const file of ["src/adapters/vscode/host.ts", "src/bridge/index.ts"]) {
+  for (const file of ["src/bridge/index.ts"]) {
     const host = readFileSync(file, "utf8");
     assert.match(host, /payload: compactHistoryResponse\((?:evt|event) as RpcEvent\)/);
   }

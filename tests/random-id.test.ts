@@ -45,13 +45,3 @@ test("randomId: always produces a usable id without any crypto source", () => {
   assert.match(second, /^[0-9a-f]{32}$/);
   assert.notEqual(first, second);
 });
-
-test("Chrome content script never calls crypto.randomUUID directly", () => {
-  // a throw there aborts the whole content script before any listener exists
-  const contentScript = readFileSync(
-    "src/adapters/browser/chrome/content-script.ts",
-    "utf8",
-  );
-  assert.doesNotMatch(contentScript, /crypto\.randomUUID/);
-  assert.match(contentScript, /randomId\(\)/);
-});

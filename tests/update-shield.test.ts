@@ -27,14 +27,9 @@ test("a successful update leaves a disabled blue shield without the warn pulse",
 
 test("the header shield remains visible before startup info is available", () => {
   const html = readFileSync("src/web/index.html", "utf8");
-  const extension = readFileSync("packages/pi-webview/extension.ts", "utf8");
   const button = /<button\s+id="btn-update-pi"[\s\S]*?<\/button>/.exec(html)?.[0] ?? "";
   assert.ok(button);
   assert.doesNotMatch(button, /\bhidden\b/);
-  assert.match(
-    extension,
-    /const info = collectStartupInfo\(c\.cwd \?\? process\.cwd\(\)\);[\s\S]*?writeStartupInfoFile\(info\);/,
-  );
 });
 
 test("an update in progress remains disabled and yellow", () => {

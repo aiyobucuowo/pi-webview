@@ -412,6 +412,21 @@
     "timeFormat": "Time format",
     "timeFormat24": "24-hour (14:30)",
     "timeFormat12": "12-hour (2:30 PM)",
-    "timestampDateSeparator": ", "
+    "timestampDateSeparator": ", ",
+    "settingsPalette": "Palette",
+    "settingsPaletteWarm": "Warm dark",
+    "settingsPaletteCool": "Cool gray",
+    "settingsPaletteTerminal": "Terminal green",
+    "settingsFontSans": "Interface font",
+    "settingsFontSansDefault": "Fira Code + WenKai",
+    "settingsFontSansWenkai": "WenKai",
+    "settingsFontSansSystem": "System",
+    "settingsFontMono": "Code font",
+    "settingsFontMonoDefault": "Fira Code",
+    "settingsFontMonoSystem": "System",
+    "settingsFontCustom": "Custom…",
+    "settingsFontSansCustom": "Custom interface font",
+    "settingsFontMonoCustom": "Custom code font",
+    "settingsFontCustomHint": "CSS font-family stack, e.g. \"JetBrains Mono\", monospace"
   }
 }

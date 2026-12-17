@@ -59,6 +59,7 @@ test("ConfigStore: default, patch e persistenza", () => {
     // statsBarPosition: la patch riparte dal config completo, non solo da theme
     assert.deepEqual(onDisk, {
       theme: "dark",
+      palette: "warm",
       historyLimit: 120,
       statsBarPosition: "above",
       timeFormat: "24",

@@ -37,6 +37,8 @@ const LANGUAGE_NEUTRAL_LABELS = new Set([
   "autoCompactAt", // technical wording
   "demoToolCommand", // shell command
   "updateVersionRange", // version placeholder
+  "settingsFontSansDefault", // font brand names
+  "settingsFontMonoDefault", // font brand names
 ]);
 
 test("locale: nessuna etichetta multi-parola resta in inglese nella UI italiana", () => {

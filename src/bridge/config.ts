@@ -9,6 +9,7 @@ import { join, posix, win32 } from "node:path";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type {
   CompactionSettings,
+  PaletteId,
   ThinkingSettings,
   TimeFormat,
   UserConfig,
@@ -20,7 +21,8 @@ import {
 import { getTrust } from "./trust.ts";
 
 export const DEFAULT_CONFIG: UserConfig = {
-  theme: "system",
+  theme: "dark",
+  palette: "warm",
   historyLimit: 120,
   statsBarPosition: "above",
   timeFormat: "24",
@@ -87,6 +89,12 @@ function normalizeTimeFormat(value: unknown): TimeFormat {
   return value === "12" ? "12" : "24";
 }
 
+function normalizePalette(value: unknown): PaletteId {
+  return value === "cool" || value === "terminal" || value === "warm"
+    ? value
+    : "warm";
+}
+
 export function userConfigDir(platform: NodeJS.Platform = process.platform): string {
   const home = homedir();
   switch (platform) {
@@ -130,6 +138,7 @@ export class ConfigStore {
       return {
         ...DEFAULT_CONFIG,
         ...parsed,
+        palette: normalizePalette(parsed.palette),
         timeFormat: normalizeTimeFormat(parsed.timeFormat),
         speechToText: normalizeSpeechToTextConfig(parsed.speechToText),
       };

@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>pi-webview</title>
     <link rel="icon" type="image/png" href="/icon.png" />
+    <link rel="stylesheet" href="/fonts/lxgw-wenkai/wenkai.css" />
+    <link rel="stylesheet" href="/fonts/fira-code/fira.css" />
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/ansi.css" />
   </head>
@@ -23,7 +25,39 @@
       </div>
     </div>
 
+    <aside id="session-sidebar" class="session-sidebar" aria-label="Sessioni">
+      <div class="sidebar-head">
+        <span id="sidebar-title" class="sidebar-title">Sessioni</span>
+        <button id="sidebar-new" class="icon-btn" type="button" title="Nuova sessione">
+          ＋
+        </button>
+        <button id="sidebar-collapse" class="icon-btn" type="button" title="Nascondi">
+          ‹
+        </button>
+      </div>
+      <div class="sidebar-search-wrap">
+        <input
+          id="sidebar-search"
+          class="pop-search sidebar-search"
+          type="text"
+          placeholder="Cerca sessione…"
+          spellcheck="false"
+        />
+      </div>
+      <div id="sidebar-filters" class="session-filters"></div>
+      <div id="sidebar-sessions" class="session-items sidebar-sessions"></div>
+    </aside>
+    <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+    <div id="app-main">
     <header>
+      <button
+        id="btn-sidebar"
+        class="icon-btn sidebar-toggle"
+        type="button"
+        title="Sessioni"
+      >
+        ☰
+      </button>
       <div class="session-wrap">
         <span id="conn-dot" class="conn-dot conn-connecting" title="connessione…"></span>
         <div id="session-dropdown" class="dropdown">
@@ -156,6 +190,55 @@
                 🌙
               </button>
             </div>
+          </div>
+          <div class="settings-row">
+            <label id="settings-palette-label" for="settings-palette">Palette</label>
+            <select id="settings-palette" class="field-select">
+              <option value="warm" id="settings-palette-warm">Warm dark</option>
+              <option value="cool" id="settings-palette-cool">Cool gray</option>
+              <option value="terminal" id="settings-palette-terminal">Terminal green</option>
+            </select>
+          </div>
+          <div class="settings-row">
+            <label id="settings-font-sans-label" for="settings-font-sans">Font</label>
+            <select id="settings-font-sans" class="field-select">
+              <option value="default" id="settings-font-sans-default">Fira Code + WenKai</option>
+              <option value="wenkai" id="settings-font-sans-wenkai">WenKai</option>
+              <option value="system" id="settings-font-sans-system">System</option>
+              <option value="custom" id="settings-font-sans-custom-opt">Custom</option>
+            </select>
+          </div>
+          <div class="settings-row" id="settings-font-sans-custom-row" hidden>
+            <label id="settings-font-sans-custom-label" for="settings-font-sans-custom">
+              Custom UI font
+            </label>
+            <input
+              id="settings-font-sans-custom"
+              class="field-text"
+              type="text"
+              spellcheck="false"
+              autocomplete="off"
+            />
+          </div>
+          <div class="settings-row">
+            <label id="settings-font-mono-label" for="settings-font-mono">Code font</label>
+            <select id="settings-font-mono" class="field-select">
+              <option value="default" id="settings-font-mono-default">Fira Code</option>
+              <option value="system" id="settings-font-mono-system">System</option>
+              <option value="custom" id="settings-font-mono-custom-opt">Custom</option>
+            </select>
+          </div>
+          <div class="settings-row" id="settings-font-mono-custom-row" hidden>
+            <label id="settings-font-mono-custom-label" for="settings-font-mono-custom">
+              Custom code font
+            </label>
+            <input
+              id="settings-font-mono-custom"
+              class="field-text"
+              type="text"
+              spellcheck="false"
+              autocomplete="off"
+            />
           </div>
           <div class="settings-row">
             <label id="settings-history-label" for="settings-history-limit">
@@ -555,6 +638,7 @@
       </div>
     </div>
 
+    </div>
     <script type="module" src="/main.ts"></script>
   </body>
 </html>

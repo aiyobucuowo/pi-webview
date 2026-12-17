@@ -14,8 +14,6 @@
 //                              detached from the terminal, and opens the browser;
 //                              with --no-open prints only the link
 //   piw -k | --kill          → stops the background bridge
-//   piw --install-chrome     → opens the browser-managed companion install
-//   piw --uninstall-chrome   → opens Chrome's extension manager
 //
 // Single-instance: ONE bridge listening per user. If a bridge is already
 // active (valid lock: live pid + /health with token), piw does NOT start a
@@ -38,17 +36,10 @@ import {
   bindingIncludes,
   normalizeBindIp,
 } from "./bind.ts";
-import {
-  ensureCompanions,
-  formatCompanionNotes,
-  companionReloadHints,
-  guideChromeCompanionInstall,
-  openChromeExtensionsManager,
-} from "./companions.ts";
 import { RESTART_TOKEN_ENV, restartTokenFromEnvironment } from "./restart-token.ts";
 
-// Capture and remove the private hand-off before companion checks or any other
-// subprocess can inherit it. A background relaunch receives it explicitly.
+// Capture and remove the private hand-off before any other subprocess can
+// inherit it. A background relaunch receives it explicitly.
 const restartTokenValue = process.env[RESTART_TOKEN_ENV];
 delete process.env[RESTART_TOKEN_ENV];
 
@@ -68,58 +59,6 @@ const piwVersion: string = (() => {
     return "?";
   }
 })();
-
-const chromeCompanionAction = process.argv.includes("--install-chrome")
-  ? "install"
-  : process.argv.includes("--uninstall-chrome")
-    ? "uninstall"
-    : null;
-
-if (chromeCompanionAction === "install") {
-  const notes = guideChromeCompanionInstall(root, (step) => console.log(`piw: ${step}`));
-  for (const line of formatCompanionNotes(notes, "it", "piw: ")) console.log(line);
-  process.exit(notes.some((note) => note.kind === "error") ? 1 : 0);
-}
-if (chromeCompanionAction === "uninstall") {
-  if (openChromeExtensionsManager()) {
-    console.log(
-      "piw: rimuovi il companion pi-webview dalla pagina delle estensioni Chrome aperta.",
-    );
-    process.exit(0);
-  }
-  console.error("piw: Google Chrome/Chromium non trovato.");
-  process.exit(1);
-}
-
-// Companion check (VS Code + Visual Studio), fire and forget: never block
-// startup. Same centralized module as the pi extension (ensureCompanions in
-// src/bridge/companions.ts). Steps are buffered only while nothing is being
-// done: the FIRST action step flushes the whole trace, then every step is
-// streamed — nothing to install/update → total silence (no output).
-const steps: string[] = [];
-let flushing = false;
-void ensureCompanions(root, {
-  onStep: (step, action) => {
-    if (action) {
-      if (!flushing) {
-        flushing = true;
-        for (const s of steps) console.log(`piw: ${s}`);
-      }
-      console.log(`piw: ${step}`);
-    } else {
-      steps.push(step);
-    }
-  },
-}).then((notes) => {
-  if (notes.length === 0) return; // nothing to install/update → silent
-  if (!flushing) for (const s of steps) console.log(`piw: ${s}`); // safety
-  for (const msg of formatCompanionNotes(notes, "it", "piw: ")) {
-    console.log(msg);
-  }
-  for (const hint of companionReloadHints(notes, "it", "piw: ")) {
-    console.log(hint);
-  }
-});
 
 for (const f of [bridgeJs, webDir]) {
   if (!existsSync(f)) {
