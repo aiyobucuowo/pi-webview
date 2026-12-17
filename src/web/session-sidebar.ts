@@ -123,7 +123,7 @@ export function renderSessionSidebar(opts: SessionSidebarRenderOptions): void {
     count.textContent = `(${items.length})`;
     toggle.append(chevron, groupName, count);
     head.appendChild(toggle);
-    if (key && !isCurrent) {
+    if (key) {
       const close = document.createElement("button");
       close.type = "button";
       close.className = "sidebar-group-hide";

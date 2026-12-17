@@ -499,6 +499,7 @@
     "relationsNote": "Le relazioni vengono dai metadati delle sessioni pi (fork/clone creano una sessione derivata). Clicca una sessione per aprirla.",
     "relationsCurrent": "attuale",
     "relationsDerived": "Sessione derivata (fork/clone)",
-    "relationsNoRelated": "Nessuna sessione correlata: fork o clone per creare una relazione."
+    "relationsNoRelated": "Nessuna sessione correlata: fork o clone per creare una relazione.",
+    "closeWorkspaceLast": "Impossibile chiudere l'ultima cartella aperta: aprine un'altra prima."
   }
 }

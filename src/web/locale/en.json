@@ -500,6 +500,7 @@
     "relationsNote": "Relationships come from pi session metadata (fork/clone create a derived session). Click a session to switch to it.",
     "relationsCurrent": "current",
     "relationsDerived": "Derived session (fork/clone)",
-    "relationsNoRelated": "No related sessions yet — fork or clone a session to create a relationship."
+    "relationsNoRelated": "No related sessions yet — fork or clone a session to create a relationship.",
+    "closeWorkspaceLast": "Cannot close the last open workspace — open another workspace first."
   }
 }

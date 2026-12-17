@@ -2458,15 +2458,76 @@ function addOpenWorkspace(path: string | null | undefined): boolean {
   return true;
 }
 
-function closeWorkspace(path: string): void {
+async function closeWorkspace(path: string): Promise<void> {
   if (!path) return;
-  // the active workspace / the current session folder cannot be closed
-  if (workspacePath && samePath(path, workspacePath)) return;
   const currentCwd = currentSession()?.cwd;
-  if (currentCwd && samePath(path, currentCwd)) return;
-  openWorkspaces = openWorkspaces.filter((entry) => !samePath(entry, path));
+  const isActive =
+    (!!workspacePath && samePath(path, workspacePath)) ||
+    (!!currentCwd && samePath(path, currentCwd));
+  const remaining = openWorkspaces.filter((entry) => !samePath(entry, path));
+  if (!isActive) {
+    openWorkspaces = remaining;
+    persistWebviewConfig({ openWorkspaces });
+    populateSessionMenu();
+    return;
+  }
+  // closing the active workspace: move to another open workspace first
+  if (remaining.length === 0) {
+    addSystemBox("warn", t("closeWorkspaceLast"));
+    return;
+  }
+  const targetWorkspace = remaining[remaining.length - 1]!;
+  const targetSession = [...sessions]
+    .filter((session) => session.cwd && samePath(session.cwd, targetWorkspace))
+    .sort(
+      (a, b) => (b.lastActivity ?? b.mtime ?? 0) - (a.lastActivity ?? a.mtime ?? 0),
+    )[0];
+  openWorkspaces = remaining;
   persistWebviewConfig({ openWorkspaces });
-  populateSessionMenu();
+  // point the workspace state to the target first so intermediate UI updates
+  // never re-open the workspace being closed
+  workspacePath = targetWorkspace;
+  workspaceLabel = targetWorkspace.split(/[\\/]/).pop() ?? "";
+  if (targetSession) {
+    await resumeSessionInWorkspace(targetSession.path, targetWorkspace);
+  } else {
+    await switchToEmptyWorkspace(targetWorkspace);
+  }
+}
+
+async function switchToEmptyWorkspace(folder: string): Promise<void> {
+  if (!beginSessionTransition(SESSION_SWITCH_TIMEOUT_MS + LOADING_MAX_MS)) return;
+  const epoch = sessionEpoch;
+  let historyLoaded = false;
+  try {
+    const res = await ideRequest(
+      { type: "setWorkspace", path: folder, action: "new" },
+      SESSION_SWITCH_TIMEOUT_MS,
+    );
+    if (!isCurrentSession(epoch)) return;
+    if (!res?.ok) {
+      appendSystemBox(
+        "error",
+        [t("workspaceChangeFailed"), res?.error].filter(Boolean).join(" "),
+      );
+      return;
+    }
+    const data = res.data as { workspace?: string; sessionPath?: string } | undefined;
+    workspacePath = data?.workspace ?? folder;
+    workspaceLabel = workspacePath.split(/[\\/]/).pop() ?? "";
+    currentSessionPath = data?.sessionPath ?? null;
+    renderNativeQueues([], []);
+    refreshSessionNotificationOverride();
+    renderedState = null;
+    els.thread.textContent = "";
+    renderedWindowKey = null;
+    historyWindow = null;
+    updateLoadOlderButton();
+    sessionHasMessages = false;
+    historyLoaded = await refreshSessions();
+  } finally {
+    finishSessionTransition(historyLoaded);
+  }
 }
 
 let linkTooltipMaxChars = DEFAULT_LINK_TOOLTIP_MAX_CHARS;
@@ -2660,8 +2721,10 @@ function handleIdeResponse(res: IdeResponse): void {
     }
     if (Object.prototype.hasOwnProperty.call(cfg, "hiddenStatusKeys")) {
       hiddenStatusKeys = normalizeHiddenStatusKeys(cfg.hiddenStatusKeys);
-    openWorkspaces = normalizeWorkspaceList(cfg.openWorkspaces);
       renderStatusSlots();
+    }
+    if (Object.prototype.hasOwnProperty.call(cfg, "openWorkspaces")) {
+      openWorkspaces = normalizeWorkspaceList(cfg.openWorkspaces);
     }
     if (Object.prototype.hasOwnProperty.call(cfg, "speechToText")) {
       applySpeechConfig(cfg.speechToText);
@@ -3365,7 +3428,7 @@ els.sidebarSessions.addEventListener("click", (e) => {
     if (group) {
       expandedGroups.delete(group);
       saveExpandedGroups();
-      closeWorkspace(group);
+      void closeWorkspace(group);
     }
     return;
   }
