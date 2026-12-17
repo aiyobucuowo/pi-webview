@@ -1395,7 +1395,7 @@ let statsBarPosition: StatsBarPosition = "above";
 /** truncation or multi-line wrapping, independent from placement */
 let statsBarCompact = true;
 /** global display preference: group each agent run's thoughts and tools */
-let agenticThinking = true;
+let agenticThinking = false;
 /** explicit security opt-in used only by the Webview-triggered update child */
 let allowRemoteNpmUpdates = false;
 /** dangerous opt-in that lets every dependency install script execute */
@@ -6140,13 +6140,16 @@ function makeThinkingHead(withSpinner = true): {
   const timer = document.createElement("span");
   timer.className = "thinking-timer";
   timer.textContent = "0s";
+  const icon = document.createElement("span");
+  icon.className = "thinking-icon";
+  icon.innerHTML = agenticMetricIcon("thought");
   if (withSpinner) {
     const spinner = document.createElement("span");
     spinner.className = "spinner";
-    head.append(spinner, label, timer);
+    head.append(spinner, icon, label, timer);
     return { head, label, spinner, timer };
   }
-  head.append(label, timer);
+  head.append(icon, label, timer);
   return { head, label, timer };
 }
 
@@ -7591,10 +7594,13 @@ function buildThinkingCard(
   card.className = "thinking-card";
   const head = document.createElement("div");
   head.className = "thinking-head";
+  const icon = document.createElement("span");
+  icon.className = "thinking-icon";
+  icon.innerHTML = agenticMetricIcon("thought");
   const label = document.createElement("span");
   label.className = "thinking-label";
   label.textContent = t("thought");
-  head.appendChild(label);
+  head.append(icon, label);
   // estimated duration: assistant timestamp − previous message timestamp
   // (in the tool loop that gap is the LLM reasoning time, dominated by the
   // thinking) — same format as the live timers (min 1s, rounded)

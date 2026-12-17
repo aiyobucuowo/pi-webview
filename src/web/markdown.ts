@@ -114,8 +114,13 @@ marked.use({
 
 export function renderMarkdown(text: string): string {
   const html = marked.parse(text, { async: false, gfm: true, breaks: true }) as string;
-  return DOMPurify.sanitize(html, {
+  const clean = DOMPurify.sanitize(html, {
     USE_PROFILES: { html: true, mathMl: true },
     FORBID_ATTR: [LOCAL_LINK_HREF],
   });
+  // wide tables scroll horizontally inside the message column
+  return clean.replace(
+    /<table([\s\S]*?)<\/table>/g,
+    '<div class="table-wrap"><table$1</table></div>',
+  );
 }

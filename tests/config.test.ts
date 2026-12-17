@@ -67,7 +67,7 @@ test("ConfigStore: default, patch e persistenza", () => {
       historyLimit: 120,
       statsBarPosition: "above",
       timeFormat: "24",
-      agenticThinking: true,
+      agenticThinking: false,
       allowRemoteNpmUpdates: false,
       dangerouslyAllowAllNpmScripts: false,
       speechToText: {
