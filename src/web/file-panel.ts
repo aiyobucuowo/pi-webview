@@ -62,10 +62,10 @@ export function initFilePanel(deps: FilePanelDeps): FilePanelController {
   const titleEl = document.getElementById("file-panel-title") as HTMLSpanElement;
   const rootEl = document.getElementById("file-panel-root") as HTMLDivElement;
   const treeEl = document.getElementById("file-tree") as HTMLDivElement;
-  const previewEl = document.getElementById("file-preview") as HTMLDivElement;
-  const previewName = document.getElementById("file-preview-name") as HTMLSpanElement;
-  const previewBody = document.getElementById("file-preview-body") as HTMLDivElement;
-  const previewBack = document.getElementById("file-preview-back") as HTMLButtonElement;
+  const fileModal = document.getElementById("file-modal") as HTMLDivElement;
+  const modalName = document.getElementById("file-modal-name") as HTMLSpanElement;
+  const modalBody = document.getElementById("file-modal-body") as HTMLDivElement;
+  const modalClose = document.getElementById("file-modal-close") as HTMLButtonElement;
   const refreshBtn = document.getElementById("file-panel-refresh") as HTMLButtonElement;
   const closeBtn = document.getElementById("file-panel-close") as HTMLButtonElement;
   const toggleBtn = document.getElementById("btn-files") as HTMLButtonElement;
@@ -91,10 +91,9 @@ export function initFilePanel(deps: FilePanelDeps): FilePanelController {
     return !panel.hidden;
   }
 
-  function showTree(): void {
+  function closePreview(): void {
     previewPath = null;
-    previewEl.hidden = true;
-    treeEl.hidden = false;
+    fileModal.hidden = true;
   }
 
   function renderTree(): void {
@@ -170,7 +169,7 @@ export function initFilePanel(deps: FilePanelDeps): FilePanelController {
       rootPath = workspace;
       expanded.clear();
       childrenCache.clear();
-      showTree();
+      closePreview();
     }
     rootEl.textContent = rootPath ?? "";
     rootEl.title = rootPath ?? "";
@@ -190,22 +189,21 @@ export function initFilePanel(deps: FilePanelDeps): FilePanelController {
 
   async function openPreview(path: string): Promise<void> {
     previewPath = path;
-    treeEl.hidden = true;
-    previewEl.hidden = false;
-    previewName.textContent = path.split(/[\\/]/).pop() ?? path;
-    previewBody.textContent = "";
+    modalName.textContent = path.split(/[\\/]/).pop() ?? path;
+    modalBody.textContent = "";
     const loading = document.createElement("div");
     loading.className = "file-tree-empty";
     loading.textContent = deps.t("loading");
-    previewBody.appendChild(loading);
+    modalBody.appendChild(loading);
+    fileModal.hidden = false;
     const res = await deps.request({ type: "readWorkspaceFile", path });
     if (previewPath !== path) return;
-    previewBody.textContent = "";
+    modalBody.textContent = "";
     if (!res?.ok || !res.data || typeof res.data !== "object") {
       const err = document.createElement("div");
       err.className = "file-tree-empty";
       err.textContent = res?.error ?? deps.t("filePanelReadFailed");
-      previewBody.appendChild(err);
+      modalBody.appendChild(err);
       return;
     }
     const file = res.data as FileContent;
@@ -214,34 +212,34 @@ export function initFilePanel(deps: FilePanelDeps): FilePanelController {
       img.className = "file-preview-image";
       img.src = file.dataUrl;
       img.alt = file.name;
-      previewBody.appendChild(img);
+      modalBody.appendChild(img);
     } else if (file.kind === "text") {
       const meta = document.createElement("div");
       meta.className = "file-preview-meta";
       meta.textContent = formatBytes(file.size);
-      previewBody.appendChild(meta);
+      modalBody.appendChild(meta);
       if (file.markdown && file.content !== undefined) {
         const md = document.createElement("div");
         md.className = "file-preview-markdown";
         md.innerHTML = deps.renderMarkdown(file.content);
-        previewBody.appendChild(md);
+        modalBody.appendChild(md);
       } else {
         const pre = document.createElement("pre");
         pre.className = "file-preview-text";
         pre.textContent = file.content ?? "";
-        previewBody.appendChild(pre);
+        modalBody.appendChild(pre);
       }
       if (file.truncated) {
         const note = document.createElement("div");
         note.className = "file-tree-empty";
         note.textContent = deps.t("filePanelTruncated");
-        previewBody.appendChild(note);
+        modalBody.appendChild(note);
       }
     } else {
       const note = document.createElement("div");
       note.className = "file-tree-empty";
       note.textContent = `${deps.t("filePanelBinary")} (${formatBytes(file.size)})`;
-      previewBody.appendChild(note);
+      modalBody.appendChild(note);
     }
   }
 
@@ -267,9 +265,15 @@ export function initFilePanel(deps: FilePanelDeps): FilePanelController {
     }
   });
 
-  previewBack.addEventListener("click", () => {
-    showTree();
-    renderTree();
+  modalClose.addEventListener("click", closePreview);
+  fileModal.addEventListener("click", (e) => {
+    if (e.target === fileModal) closePreview();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !fileModal.hidden) {
+      e.stopPropagation();
+      closePreview();
+    }
   });
   refreshBtn.addEventListener("click", () => {
     void refresh();
@@ -282,7 +286,7 @@ export function initFilePanel(deps: FilePanelDeps): FilePanelController {
     toggleBtn.title = deps.t("filePanelTitle");
     refreshBtn.title = deps.t("filePanelRefresh");
     closeBtn.title = deps.t("close");
-    previewBack.title = deps.t("filePanelBack");
+    modalClose.title = deps.t("close");
   }
 
   refreshLabels();

@@ -3,6 +3,7 @@
 // templates and the quick phrase list.
 
 import type { PromptTemplate, UserConfig } from "../ide/protocol.ts";
+import { templateIcon } from "./icons.ts";
 
 export const BUILTIN_TEMPLATES: PromptTemplate[] = [
   {
@@ -348,7 +349,7 @@ export function initTemplates(deps: TemplatesDeps): TemplatesController {
 
   function refreshLabels(): void {
     templatesButton.title = deps.t("templateTitle");
-    templatesButton.textContent = "📝";
+    templatesButton.innerHTML = templateIcon();
     pickerTitle.textContent = deps.t("templateTitle");
     pickerClose.title = deps.t("close");
     settingsTitle.textContent = deps.t("templateSettingsTitle");

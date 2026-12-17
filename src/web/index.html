@@ -114,11 +114,6 @@
           title="Espandi tutti i blocchi di pensiero"
           disabled
         ></button>
-        <button
-          id="btn-update-pi"
-          class="icon-btn"
-          title="Aggiorna pi e le estensioni"
-        ></button>
         <button id="btn-files" class="icon-btn" type="button" title="File"></button>
         <button id="btn-reload" class="icon-btn" title="Ricarica"></button>
         <button
@@ -559,23 +554,16 @@
       </div>
     </div>
 
-    <!-- update dialog: what will be updated (pi core and/or npm extensions) -->
-    <div id="update-modal" class="modal-backdrop" hidden>
-      <div class="modal update-modal-dialog">
+    <!-- file quick preview modal -->
+    <div id="file-modal" class="modal-backdrop" hidden>
+      <div class="modal file-modal-dialog">
         <div class="modal-head">
-          <span id="update-modal-title" class="modal-title">Aggiornamenti</span>
-          <button id="btn-update-close" class="icon-btn" type="button" title="Chiudi">
+          <span id="file-modal-name" class="modal-title"></span>
+          <button id="file-modal-close" class="icon-btn" type="button" title="Chiudi">
             ✕
           </button>
         </div>
-        <p id="update-modal-desc" class="update-modal-desc"></p>
-        <div id="update-list" class="update-list"></div>
-        <div class="update-modal-actions">
-          <button id="btn-update-cancel" class="btn" type="button">Annulla</button>
-          <button id="btn-update-confirm" class="btn-primary" type="button">
-            Conferma
-          </button>
-        </div>
+        <div id="file-modal-body" class="file-modal-body"></div>
       </div>
     </div>
 
@@ -791,15 +779,6 @@
       <div id="file-panel-root" class="file-panel-root"></div>
       <div class="file-panel-body">
         <div id="file-tree" class="file-tree"></div>
-        <div id="file-preview" class="file-preview" hidden>
-          <div class="file-preview-head">
-            <button id="file-preview-back" class="icon-btn" type="button" title="Back">
-              ←
-            </button>
-            <span id="file-preview-name" class="file-preview-name"></span>
-          </div>
-          <div id="file-preview-body" class="file-preview-body"></div>
-        </div>
       </div>
     </aside>
 

@@ -238,11 +238,8 @@ import { isReleaseReminderMessage } from "./release-reminder.ts";
 import {
   isBlockedNpmInstallScriptsUpdate,
   isRemoteNpmDependencyDisabledUpdate,
-  updateExecutionOutcome,
-  type UpdateExecutionOutcome,
 } from "../ide/update-errors.ts";
 import { joinCollapseHeaderParts, shouldShowCollapseFooter } from "./collapse-footer.ts";
-import { updateShieldVisualState } from "./update-shield.ts";
 import {
   transitionComposerActivity,
   type ComposerActivityEvent,
@@ -314,7 +311,6 @@ import {
   arrowUpIcon,
   settingsIcon,
   reloadIcon,
-  updateIcon,
   chatIcon,
   folderIcon,
   scrollDownIcon,
@@ -357,14 +353,6 @@ const els = {
   sidebarToggle: document.getElementById("btn-sidebar") as HTMLButtonElement,
   settingsBtn: document.getElementById("btn-settings") as HTMLButtonElement,
   reload: document.getElementById("btn-reload") as HTMLButtonElement,
-  updatePi: document.getElementById("btn-update-pi") as HTMLButtonElement,
-  updateModal: document.getElementById("update-modal") as HTMLDivElement,
-  updateModalTitle: document.getElementById("update-modal-title") as HTMLSpanElement,
-  updateModalDesc: document.getElementById("update-modal-desc") as HTMLParagraphElement,
-  updateList: document.getElementById("update-list") as HTMLDivElement,
-  updateClose: document.getElementById("btn-update-close") as HTMLButtonElement,
-  updateCancel: document.getElementById("btn-update-cancel") as HTMLButtonElement,
-  updateConfirm: document.getElementById("btn-update-confirm") as HTMLButtonElement,
   settingsModal: document.getElementById("settings-modal") as HTMLDivElement,
   settingsClose: document.getElementById("btn-settings-close") as HTMLButtonElement,
   settingsModalTitle: document.getElementById("settings-modal-title") as HTMLSpanElement,
@@ -2200,14 +2188,9 @@ function applyUiStrings(): void {
   els.send.title = t("send");
   els.attachBtn.title = t("attachBtn");
   els.newChat.title = t("newChat");
-  els.updateModalTitle.textContent = t("updateModalTitle");
-  els.updateModalDesc.textContent = t("updateModalDesc");
-  els.updateCancel.textContent = t("cancel");
-  els.updateConfirm.textContent = t("confirm");
   updateThinkingBlocksButton();
   els.btnModel.title = t("model");
   els.btnThinking.title = t("thinkingLevel");
-  applyUpdateShield(); // shield tooltip follows the current state (re-locale)
   els.settingsBtn.title = t("settings");
   els.reload.title = t("reload");
   els.sessionBtn.title = t("sessions");
@@ -3630,7 +3613,6 @@ document.addEventListener("click", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     closeSettings();
-    closeUpdateModal();
     els.sessionMenu.hidden = true;
   }
 });
@@ -6689,19 +6671,6 @@ function handleExtensionUiRequest(evt: RpcEvent): void {
       ) {
         addSystemBox("warn", t("updateAllowNpmInstallScriptsSuggestion"));
       }
-      const executionOutcome = updateExecutionOutcome(msg);
-      if (executionOutcome === "success") {
-        addSystemBox("warn", t("updateRestartRequiredWarning"));
-      }
-      if (updateRunPending && executionOutcome) {
-        finishUpdateRun(executionOutcome);
-      }
-      // a manual shield check just finished (outcome box in the chat) →
-      // re-enable the shield right away, even on a host that cannot report
-      // the startup-info timestamp the poll is watching for
-      if (updateChecking && isUpdateCheckOutcome(String(msg))) {
-        void finishManualUpdateCheckFromOutcome();
-      }
       return;
     }
     default:
@@ -8848,13 +8817,6 @@ async function maybeShowStartupBanner(): Promise<void> {
   if (!res?.ok) return;
   const info = (res.data as { info?: StartupInfo | null } | undefined)?.info;
   if (!info) return;
-  // header update shield: ALWAYS visible on any session (new or resumed) —
-  // blue = up-to-date (click re-checks NOW), yellow = update available.
-  // The check is pi-side, done LIVE at process load (no cache); the welcome
-  // banner below stays new-session-only
-  els.updatePi.hidden = false;
-  updateInfo = info.updateAvailable ?? null;
-  applyUpdateShield();
   // one delayed re-request: the pi-side update check (npm registry lookups)
   // may complete right after the startup-info file was written for this
   // session (or a resumed one, after a window reload)
@@ -8887,9 +8849,7 @@ async function refreshStartupUpdate(): Promise<void> {
   if (!res?.ok) return;
   const info = (res.data as { info?: StartupInfo | null } | undefined)?.info;
   if (!info?.updateAvailable) return;
-  updateInfo = info.updateAvailable;
-  applyUpdateShield();
-  if (sessionHasMessages) return; // button only; the banner is new-session-only
+  if (sessionHasMessages) return; // the banner is new-session-only
   if (startupBannerCard) {
     appendStartupUpdateRow(startupBannerCard, info.updateAvailable);
   } else {
@@ -9777,7 +9737,6 @@ const chatSearch = new ChatSearch({
 
 els.scrollBottom.innerHTML = scrollDownIcon();
 els.newChat.innerHTML = newChatIcon();
-els.updatePi.innerHTML = updateIcon();
 updateThinkingBlocksButton();
 els.settingsBtn.innerHTML = settingsIcon();
 els.reload.innerHTML = reloadIcon();
@@ -12096,206 +12055,6 @@ els.newChat.addEventListener("click", () => {
     window.open(location.origin + "/?new=1", "_blank");
   }
 });
-// pi core / extensions update: the header shield is ALWAYS visible —
-// blue = up-to-date (click runs the check NOW, live, no cache: pi-side
-// `/piw update.check`, the webview polls the startup-info timestamp),
-// yellow = update available (click opens a review dialog with the exact
-// installed → cloud versions; confirming runs the update through the normal
-// chat channel — extension command, pi executes it)
-let updateInfo: UpdateAvailable | null = null;
-let updateChecking = false;
-let updateRunPending = false;
-let updateAttemptInfo: UpdateAvailable | null = null;
-let updateRestartRequired = false;
-// true only while a MANUAL shield check is in flight (not while an update is
-// running via proceedUpdate): the check-outcome notify is a completion signal
-let manualCheckOutcomePending = false;
-
-/** shield visual state: blue (up-to-date) / yellow (update available) /
- *  dimmed while work is in flight; after a successful update it stays blue
- *  and disabled until the required pi restart reloads this page. */
-function applyUpdateShield(): void {
-  const visual = updateShieldVisualState({
-    checking: updateChecking,
-    hasUpdate: updateInfo !== null,
-    restartRequired: updateRestartRequired,
-  });
-  els.updatePi.disabled = visual.disabled;
-  els.updatePi.classList.toggle("update-pi-ok", visual.tone === "ok");
-  els.updatePi.classList.toggle("update-pi-warn", visual.tone === "warn");
-  const tooltipKey =
-    visual.tooltip === "restartRequired"
-      ? "updateRestartRequiredTooltip"
-      : visual.tooltip === "checking"
-        ? "updateCheckingTooltip"
-        : visual.tooltip === "available"
-          ? "updateAvailableTooltip"
-          : "updateUpToDateTooltip";
-  els.updatePi.title = t(tooltipKey);
-}
-
-// true when the chat message is the outcome of the manual shield check
-// (pi-webview extension ui.notify, rendered in every environment via
-// extension_ui_request): up to date / updates available / check failed /
-// already running
-function isUpdateCheckOutcome(msg: string): boolean {
-  return (
-    msg.includes("pi-webview:") &&
-    (/up to date/.test(msg) || /update check/.test(msg) || /updates? available/.test(msg))
-  );
-}
-
-// the outcome box landed in the chat → the pi-side check has finished (the
-// startup-info file is written BEFORE the notify). Settle the shield here:
-// this path also works when the IDE host predates the startup-info
-// updateCheckedAt field (new webview page + old in-memory host code, e.g.
-// after a webview reload without a window reload) where the timestamp poll
-// below can never match
-async function finishManualUpdateCheckFromOutcome(): Promise<void> {
-  if (!manualCheckOutcomePending) return; // poll (or an earlier notify) already settled
-  manualCheckOutcomePending = false;
-  updateChecking = false;
-  // refresh from the freshest startup-info the host can serve; a host
-  // without the field simply keeps the last known state
-  const res = await ideRequest({ type: "getStartupInfo" });
-  const info = res?.ok
-    ? (res.data as { info?: StartupInfo | null } | undefined)?.info
-    : undefined;
-  if (info) updateInfo = info.updateAvailable ?? null;
-  applyUpdateShield();
-  // update found → the shield becomes the yellow one and the review dialog
-  // opens, exactly as on a normal update-available click
-  if (updateInfo) openUpdateModal();
-}
-
-// blue shield click: run the version check NOW via the extension command
-// (pi-side, LIVE — no cache), then wait for the outcome: the timestamp poll
-// (new hosts) settles it as soon as the pi process stamps a newer
-// updateCheckedAt, and the outcome notify in the chat settles it in every
-// environment (see isUpdateCheckOutcome / finishManualUpdateCheckFromOutcome)
-async function runManualUpdateCheck(): Promise<void> {
-  if (updateChecking || demoMode) return;
-  updateChecking = true;
-  manualCheckOutcomePending = true;
-  applyUpdateShield();
-  const startedAt = Date.now();
-  els.input.value = "/piw update.check";
-  sendOrStop();
-  const deadline = startedAt + 5 * 60_000; // a few lookups; generous margin
-  const poll = (): void => {
-    void (async () => {
-      // settled elsewhere (the outcome notify in the chat, or an earlier poll
-      // tick): the check DID complete — stop silently, never time out
-      if (!manualCheckOutcomePending) return;
-      const res = await ideRequest({ type: "getStartupInfo" });
-      const info = res?.ok
-        ? (res.data as { info?: StartupInfo | null } | undefined)?.info
-        : undefined;
-      if (
-        info &&
-        typeof info.updateCheckedAt === "number" &&
-        info.updateCheckedAt > startedAt
-      ) {
-        updateInfo = info.updateAvailable ?? null;
-        updateChecking = false;
-        manualCheckOutcomePending = false;
-        applyUpdateShield();
-        // update found → the shield becomes the yellow one and the review
-        // dialog opens, exactly as on a normal update-available click
-        if (updateInfo) openUpdateModal();
-        return;
-      }
-      if (Date.now() > deadline) {
-        updateChecking = false;
-        manualCheckOutcomePending = false;
-        applyUpdateShield();
-        appendSystemBox("warn", t("updateCheckTimeout"));
-        return;
-      }
-      setTimeout(poll, 1500);
-    })();
-  };
-  // first poll only after the command has had time to reach pi
-  setTimeout(poll, 2000);
-}
-
-function updateRow(name: string, current: string, latest: string): HTMLElement {
-  const row = document.createElement("div");
-  row.className = "update-row";
-  const nameEl = document.createElement("span");
-  nameEl.className = "update-row-name";
-  nameEl.textContent = name;
-  const verEl = document.createElement("span");
-  verEl.className = "update-row-versions";
-  verEl.textContent = tpl(t("updateVersionRange"), { from: current, to: latest });
-  row.append(nameEl, verEl);
-  return row;
-}
-
-function openUpdateModal(): void {
-  const ua = updateInfo;
-  if (!ua || (!ua.core && ua.extensions.length === 0)) return;
-  els.updateList.replaceChildren();
-  if (ua.core) {
-    els.updateList.append(
-      updateRow(t("updateCoreName"), ua.core.current, ua.core.latest),
-    );
-  }
-  for (const ext of ua.extensions) {
-    els.updateList.append(updateRow(ext.name, ext.current, ext.latest));
-  }
-  els.updateModal.hidden = false;
-}
-
-function closeUpdateModal(): void {
-  els.updateModal.hidden = true;
-}
-
-function finishUpdateRun(outcome: UpdateExecutionOutcome): void {
-  updateRunPending = false;
-  updateChecking = false;
-  if (outcome === "success") {
-    updateInfo = null;
-    updateRestartRequired = true;
-  } else {
-    // Restore the yellow, clickable shield with the last reviewed update so
-    // the user can retry immediately after resolving the reported failure.
-    updateInfo = updateAttemptInfo;
-    updateRestartRequired = false;
-  }
-  updateAttemptInfo = null;
-  applyUpdateShield();
-}
-
-function proceedUpdate(): void {
-  closeUpdateModal();
-  // Keep the reviewed update available so a failed attempt can restore the
-  // yellow clickable shield. A successful attempt settles it to disabled blue
-  // until the required pi restart reloads the page.
-  updateAttemptInfo = updateInfo;
-  updateRunPending = true;
-  updateRestartRequired = false;
-  updateChecking = true;
-  applyUpdateShield();
-  els.input.value = "/piw update.pi.core.exts";
-  sendOrStop();
-}
-
-els.updatePi.addEventListener("click", () => {
-  if (demoMode || updateChecking || sessionLoading || piRestarting) return;
-  if (updateInfo) {
-    openUpdateModal(); // yellow → review the available updates
-    return;
-  }
-  void runManualUpdateCheck(); // blue → check for new releases NOW
-});
-els.updateClose.addEventListener("click", closeUpdateModal);
-els.updateCancel.addEventListener("click", closeUpdateModal);
-els.updateConfirm.addEventListener("click", proceedUpdate);
-els.updateModal.addEventListener("click", (e) => {
-  if (e.target === els.updateModal) closeUpdateModal();
-});
-
 // --- full reload: restart the pi process + reload the webview page -----------
 let reloadInProgress = false;
 
