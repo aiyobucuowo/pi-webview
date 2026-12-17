@@ -28,6 +28,7 @@ export const DEFAULT_CONFIG: UserConfig = {
   promptTemplates: [],
   palette: "warm",
   fontSize: 14,
+  threadWidth: 56,
   historyLimit: 120,
   statsBarPosition: "above",
   timeFormat: "24",
@@ -131,6 +132,12 @@ function normalizePromptTemplates(value: unknown): PromptTemplate[] {
   return out;
 }
 
+function normalizeThreadWidth(value: unknown): number {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return 56;
+  return Math.min(240, Math.max(40, Math.round(n)));
+}
+
 function normalizeFontSize(value: unknown): number {
   const n = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(n)) return 14;
@@ -188,6 +195,7 @@ export class ConfigStore {
         ...parsed,
         palette: normalizePalette(parsed.palette),
         fontSize: normalizeFontSize(parsed.fontSize),
+        threadWidth: normalizeThreadWidth(parsed.threadWidth),
         quickPhrases: normalizeQuickPhrases(parsed.quickPhrases),
         hiddenWorkspaces: normalizeStringList(parsed.hiddenWorkspaces),
         promptTemplates: normalizePromptTemplates(parsed.promptTemplates),

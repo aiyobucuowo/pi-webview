@@ -158,6 +158,7 @@ import {
 } from "../adapters/browser/runtime.ts";
 import "katex/dist/katex.min.css";
 import { renderMarkdown } from "./markdown.ts";
+import { highlightCode } from "./highlight.ts";
 import { copyWithSelection, installChatLinks } from "./chat-links.ts";
 import {
   DEFAULT_LINK_TOOLTIP_MAX_CHARS,
@@ -606,6 +607,10 @@ const els = {
     "settings-font-mono-custom",
   ) as HTMLInputElement,
   fontSize: document.getElementById("settings-font-size") as HTMLInputElement,
+  threadWidth: document.getElementById("settings-thread-width") as HTMLInputElement,
+  threadWidthLabel: document.getElementById(
+    "settings-thread-width-label",
+  ) as HTMLLabelElement,
   fontSizeLabel: document.getElementById(
     "settings-font-size-label",
   ) as HTMLLabelElement,
@@ -1379,6 +1384,7 @@ let palettePref: PaletteId = "warm";
 let fontSansPref: string | undefined;
 let fontMonoPref: string | undefined;
 let fontSizePref: number = DEFAULT_FONT_SIZE;
+let threadWidthPref = 56;
 // clock format of the transcript timestamps: global preference, 24-hour default
 let timeFormatPref: TimeFormat = "24";
 
@@ -2139,6 +2145,24 @@ function updateAppearanceControls(): void {
   els.fontMonoCustomRow.hidden = monoPreset;
   els.fontMonoCustom.value = monoPreset ? "" : (fontMonoPref ?? "");
   els.fontSize.value = String(fontSizePref);
+  els.threadWidth.value = String(threadWidthPref);
+}
+
+function normalizeThreadWidth(value: unknown): number {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return 56;
+  return Math.min(240, Math.max(40, Math.round(n)));
+}
+
+function applyThreadWidth(): void {
+  document.documentElement.style.setProperty("--thread-max-width", `${threadWidthPref}rem`);
+}
+
+function setThreadWidthPref(width: number): void {
+  threadWidthPref = normalizeThreadWidth(width);
+  applyThreadWidth();
+  els.threadWidth.value = String(threadWidthPref);
+  persistWebviewConfig({ threadWidth: threadWidthPref });
 }
 
 function setFontSizePref(size: number): void {
@@ -2242,6 +2266,8 @@ function applyUiStrings(): void {
   els.fontMonoCustom.placeholder = t("settingsFontCustomHint");
   els.fontSizeLabel.textContent = t("settingsFontSize");
   els.fontSize.title = t("settingsFontSize");
+  els.threadWidthLabel.textContent = t("settingsThreadWidth");
+  els.threadWidth.title = t("settingsThreadWidth");
   updateAppearanceControls();
   els.timeFormatLabel.textContent = t("timeFormat");
   els.timeFormat.title = t("timeFormat");
@@ -2508,7 +2534,9 @@ async function requestConfig(): Promise<void> {
     fontMonoPref =
       typeof cfg.fontMono === "string" && cfg.fontMono ? cfg.fontMono : undefined;
     fontSizePref = normalizeFontSize(cfg.fontSize);
+    threadWidthPref = normalizeThreadWidth(cfg.threadWidth);
     applyAppearancePrefs();
+    applyThreadWidth();
     updateAppearanceControls();
     templates?.setConfig(cfg.promptTemplates, cfg.quickPhrases);
     timeFormatPref = cfg.timeFormat === "12" ? "12" : "24";
@@ -2573,7 +2601,8 @@ function handleIdeResponse(res: IdeResponse): void {
       "fontMono" in cfg ||
       "quickPhrases" in cfg ||
       "promptTemplates" in cfg ||
-      "hiddenWorkspaces" in cfg
+      "hiddenWorkspaces" in cfg ||
+      "threadWidth" in cfg
     ) {
       if ("palette" in cfg) palettePref = normalizePalette(cfg.palette);
       if ("fontSans" in cfg) {
@@ -2585,6 +2614,10 @@ function handleIdeResponse(res: IdeResponse): void {
           typeof cfg.fontMono === "string" && cfg.fontMono ? cfg.fontMono : undefined;
       }
       if ("fontSize" in cfg) fontSizePref = normalizeFontSize(cfg.fontSize);
+      if ("threadWidth" in cfg) {
+        threadWidthPref = normalizeThreadWidth(cfg.threadWidth);
+        applyThreadWidth();
+      }
       if ("quickPhrases" in cfg || "promptTemplates" in cfg) {
         templates?.setConfig(
           "promptTemplates" in cfg ? cfg.promptTemplates : templates.getTemplates(),
@@ -3726,6 +3759,10 @@ els.fontMonoCustom.addEventListener("change", () => {
 
 els.fontSize.addEventListener("change", () => {
   setFontSizePref(normalizeFontSize(els.fontSize.value));
+});
+
+els.threadWidth.addEventListener("change", () => {
+  setThreadWidthPref(normalizeThreadWidth(els.threadWidth.value));
 });
 
 els.lang.addEventListener("change", () => {
@@ -7041,35 +7078,25 @@ function addCopyButton(container: HTMLElement, text: CopyTextSource): HTMLButton
 }
 
 // transforms the marked <pre> into the unique code-block pattern (header + copy)
-const CODE_LINE_NUMBER_LIMIT = 2000;
-
-function addCodeLineNumbers(code: HTMLElement): void {
-  if (code.querySelector(".code-line")) return;
-  const raw = code.textContent ?? "";
-  const lines = raw.split("\n");
-  if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
-  if (lines.length > CODE_LINE_NUMBER_LIMIT) return;
-  const fragment = document.createDocumentFragment();
-  for (let index = 0; index < lines.length; index += 1) {
-    const span = document.createElement("span");
-    span.className = "code-line";
-    span.textContent = lines[index] || " ";
-    fragment.appendChild(span);
-    if (index < lines.length - 1) fragment.appendChild(document.createTextNode("\n"));
-  }
-  code.textContent = "";
-  code.appendChild(fragment);
+function buildCodeGutter(lineCount: number): HTMLElement {
+  const gutter = document.createElement("pre");
+  gutter.className = "code-gutter";
+  gutter.setAttribute("aria-hidden", "true");
+  const numbers: string[] = [];
+  for (let index = 1; index <= lineCount; index += 1) numbers.push(String(index));
+  gutter.textContent = numbers.join("\n");
+  return gutter;
 }
 
 function enhanceCodeBlocks(container: HTMLElement): void {
   for (const pre of Array.from(container.querySelectorAll("pre"))) {
-    if (pre.parentElement?.classList.contains("code-block")) continue;
+    if (pre.closest(".code-block")) continue;
     const code = pre.querySelector("code");
     const lang =
-      code?.className.match(/language-(\w+)/)?.[1] ?? code?.dataset.lang ?? "code";
+      code?.className.match(/language-([\w+#.-]+)/)?.[1] ?? code?.dataset.lang ?? "code";
     const copyText = pre.textContent ?? "";
     const wrapper = document.createElement("div");
-    wrapper.className = "code-block";
+    wrapper.className = "code-block md-code";
     const header = document.createElement("div");
     header.className = "code-header";
     const label = document.createElement("span");
@@ -7077,9 +7104,18 @@ function enhanceCodeBlocks(container: HTMLElement): void {
     label.textContent = lang;
     header.append(label);
     addCopyButton(header, copyText);
+    const body = document.createElement("div");
+    body.className = "code-body";
+    const rawLines = copyText.split("\n");
+    if (rawLines.length > 1 && rawLines[rawLines.length - 1] === "") rawLines.pop();
+    if (rawLines.length >= 1) body.appendChild(buildCodeGutter(rawLines.length));
+    if (code) {
+      const highlighted = highlightCode(copyText, lang);
+      if (highlighted !== null) code.innerHTML = highlighted;
+    }
     pre.parentElement?.insertBefore(wrapper, pre);
-    wrapper.append(header, pre);
-    if (code) addCodeLineNumbers(code);
+    body.appendChild(pre);
+    wrapper.append(header, body);
   }
 }
 
@@ -12986,6 +13022,7 @@ function renderDemo(): void {
 // without this the text would stay with the default color (black on the IDE bg)
 applyTheme(themePref);
 applyAppearancePrefs();
+applyThreadWidth();
 initSidebarState();
 initSidebarWidth();
 initSidebarResizer();

@@ -490,6 +490,7 @@
     "modelAmbiguous": "Modello ambiguo \"{query}\": {matches}",
     "modelSet": "Modello impostato: {model}",
     "thinkingLevelInvalid": "Livello di pensiero non valido. Disponibili: {levels}",
-    "thinkingLevelSet": "Livello di pensiero: {level}"
+    "thinkingLevelSet": "Livello di pensiero: {level}",
+    "settingsThreadWidth": "Larghezza conversazione (rem)"
   }
 }

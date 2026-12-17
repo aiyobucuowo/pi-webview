@@ -491,6 +491,7 @@
     "modelAmbiguous": "Ambiguous model \"{query}\": {matches}",
     "modelSet": "Model set: {model}",
     "thinkingLevelInvalid": "Invalid thinking level. Available: {levels}",
-    "thinkingLevelSet": "Thinking level: {level}"
+    "thinkingLevelSet": "Thinking level: {level}",
+    "settingsThreadWidth": "Conversation width (rem)"
   }
 }

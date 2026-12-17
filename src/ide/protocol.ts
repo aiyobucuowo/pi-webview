@@ -507,6 +507,8 @@ export interface UserConfig {
   fontMono?: string;
   /** base UI text size in px (default 14, range 10-24) */
   fontSize?: number;
+  /** conversation column max width in rem (default 56, range 40-240) */
+  threadWidth?: number;
   locale?: LocaleId;
   /** max number of messages shown in history (resume and runtime) */
   historyLimit?: number;
