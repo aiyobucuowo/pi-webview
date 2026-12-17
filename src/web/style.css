@@ -88,6 +88,18 @@
   --hl-type: #e5c07b;
   --hl-var: #e06c75;
   --hl-meta: #cc7d5e;
+  /* Obsidian-style markdown accents (standalone dark theme) */
+  --md-heading: #a882ff;
+  --md-link: #a882ff;
+  --md-code-fg: #e58a8a;
+  --md-code-bg: rgb(168 130 255 / 0.12);
+  --md-quote-border: #7f6df2;
+  --md-quote-bg: rgb(127 109 242 / 0.09);
+  --md-list-marker: #a882ff;
+  --md-strong: #f4f1ff;
+  --md-table-head-bg: rgb(168 130 255 / 0.14);
+  --md-table-border: rgb(255 255 255 / 0.12);
+  --md-hr: rgb(168 130 255 / 0.25);
 }
 
 
@@ -113,6 +125,16 @@
   --inline-code-bg: rgb(255 255 255 / 0.06);
   --user-bubble: #181b22;
   --ansi-0: #14161a;
+  --md-heading: #9aa5ff;
+  --md-link: #9aa5ff;
+  --md-code-fg: #f08a8a;
+  --md-code-bg: rgb(124 140 255 / 0.12);
+  --md-quote-border: #7c8cff;
+  --md-quote-bg: rgb(124 140 255 / 0.09);
+  --md-list-marker: #9aa5ff;
+  --md-strong: #f2f4ff;
+  --md-table-head-bg: rgb(124 140 255 / 0.14);
+  --md-hr: rgb(124 140 255 / 0.25);
 }
 :root[data-theme="dark"][data-palette="terminal"] {
   --bg: #050706;
@@ -134,6 +156,17 @@
   --inline-code-bg: rgb(62 240 122 / 0.08);
   --user-bubble: #0d1a12;
   --ansi-0: #07120b;
+  --md-heading: #3ef07a;
+  --md-link: #3ef07a;
+  --md-code-fg: #ff9c7a;
+  --md-code-bg: rgb(62 240 122 / 0.10);
+  --md-quote-border: #3ef07a;
+  --md-quote-bg: rgb(62 240 122 / 0.07);
+  --md-list-marker: #3ef07a;
+  --md-strong: #e6fff0;
+  --md-table-head-bg: rgb(62 240 122 / 0.10);
+  --md-table-border: rgb(80 255 140 / 0.2);
+  --md-hr: rgb(62 240 122 / 0.25);
 }
 
 /* --- standalone fallback: light theme --- */
@@ -195,6 +228,17 @@
   --hl-type: #c18401;
   --hl-var: #e45649;
   --hl-meta: #986801;
+  --md-heading: #6b4fd8;
+  --md-link: #5b46c9;
+  --md-code-fg: #b83a4b;
+  --md-code-bg: rgb(107 79 216 / 0.08);
+  --md-quote-border: #7a63d9;
+  --md-quote-bg: rgb(107 79 216 / 0.06);
+  --md-list-marker: #6b4fd8;
+  --md-strong: #14171c;
+  --md-table-head-bg: rgb(107 79 216 / 0.10);
+  --md-table-border: rgb(0 0 0 / 0.14);
+  --md-hr: rgb(107 79 216 / 0.25);
 }
 
 * {
@@ -1021,7 +1065,7 @@ body.file-tab-active #steer-panel {
   margin: 0.9em 0 0.4em;
   font-weight: 650;
   line-height: 1.3;
-  color: var(--fg);
+  color: var(--md-heading, var(--fg));
 }
 .md h1 {
   font-size: 1.45em;
@@ -1048,22 +1092,52 @@ body.file-tab-active #steer-panel {
 .md li > p {
   margin: 0.2em 0;
 }
+.md strong,
+.md b {
+  color: var(--md-strong, var(--fg));
+  font-weight: 650;
+}
+.md em,
+.md i {
+  color: var(--fg-secondary);
+}
 .md a {
-  color: var(--accent-text);
+  color: var(--md-link, var(--accent-text));
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--md-link, var(--accent-text)) 45%, transparent);
   text-underline-offset: 2px;
+}
+.md a:hover {
+  text-decoration-color: currentColor;
+}
+.md code:not(pre code) {
+  color: var(--md-code-fg, var(--inline-code-fg));
+  background: var(--md-code-bg, var(--inline-code-bg));
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+.md ul > li::marker,
+.md ol > li::marker {
+  color: var(--md-list-marker, var(--accent-text));
+  font-weight: 650;
 }
 .md hr {
   border: none;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--md-hr, var(--border));
   margin: 1em 0;
 }
 .md blockquote {
   margin: 0.6em 0;
-  padding: 4px 12px;
-  border-left: 3px solid var(--border-strong);
+  padding: 5px 12px;
+  border-left: 3px solid var(--md-quote-border, var(--border-strong));
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-  background: color-mix(in srgb, var(--fg-tertiary) 7%, transparent);
+  background: var(--md-quote-bg, color-mix(in srgb, var(--fg-tertiary) 7%, transparent));
   color: var(--fg-secondary);
+}
+.md blockquote p:last-child {
+  margin-bottom: 0;
 }
 .md img {
   max-width: 100%;
@@ -1083,14 +1157,14 @@ body.file-tab-active #steer-panel {
 }
 .md th,
 .md td {
-  border: 1px solid var(--border);
+  border: 1px solid var(--md-table-border, var(--border));
   padding: 5px 10px;
   text-align: left;
   vertical-align: top;
 }
 .md thead th {
-  background: var(--surface-elevated);
-  color: var(--fg);
+  background: var(--md-table-head-bg, var(--surface-elevated));
+  color: var(--md-heading, var(--fg));
   font-weight: 650;
   white-space: nowrap;
 }
