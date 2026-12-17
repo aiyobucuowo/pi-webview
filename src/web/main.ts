@@ -5206,16 +5206,23 @@ function renderChildSessionsBar(): void {
   bar.hidden = list.length === 0;
   bar.textContent = "";
   if (list.length === 0) return;
-  const label = document.createElement("div");
-  label.className = "child-sessions-label";
-  label.textContent = `${t("childSessions")} (${list.length})`;
-  label.title = t("childSessionsHint");
-  bar.appendChild(label);
+
+  const head = document.createElement("div");
+  head.className = "child-sessions-head";
+  const title = document.createElement("span");
+  title.className = "child-sessions-title";
+  title.textContent = t("childSessions");
+  title.title = t("childSessionsHint");
+  const count = document.createElement("span");
+  count.className = "child-sessions-count";
+  count.textContent = String(list.length);
+  head.append(title, count);
+  bar.appendChild(head);
+
   const rows = document.createElement("div");
   rows.className = "child-sessions-rows";
   bar.appendChild(rows);
-  list.forEach((child, index) => {
-    const isLast = index === list.length - 1;
+  list.forEach((child) => {
     const status = childStatusMeta(child.status);
     const row = document.createElement("button");
     row.type = "button";
@@ -5223,15 +5230,13 @@ function renderChildSessionsBar(): void {
     row.title = `${t("childSessionOpen")} — ${child.path}`;
     row.dataset.status = status.className;
 
-    const line1 = document.createElement("span");
-    line1.className = "child-session-line";
-    const branch = document.createElement("span");
-    branch.className = "child-session-branch";
-    branch.textContent = isLast ? "└─" : "├─";
-    const glyph = document.createElement("span");
-    glyph.className = "child-session-glyph";
-    glyph.textContent = status.glyph;
-    glyph.title = status.label;
+    const icon = document.createElement("span");
+    icon.className = "child-session-icon";
+    icon.textContent = status.glyph;
+    icon.title = status.label;
+
+    const content = document.createElement("span");
+    content.className = "child-session-content";
     const task = document.createElement("span");
     task.className = "child-session-task";
     const taskLabel =
@@ -5242,54 +5247,49 @@ function renderChildSessionsBar(): void {
         : child.path.split(/[\\/]/).pop() || "child");
     task.textContent = taskLabel;
     task.title = taskLabel;
-    line1.append(branch, glyph, task);
-    row.appendChild(line1);
+    content.appendChild(task);
 
-    const continuation = isLast ? "   " : "│  ";
     const parts: string[] = [status.label];
+    if (child.model) {
+      parts.push(
+        child.thinking
+          ? `${child.model} · thinking ${child.thinking}`
+          : child.model,
+      );
+    }
     if (child.inputTokens || child.outputTokens) {
       parts.push(
         `in:${formatChildTokenCount(child.inputTokens)} out:${formatChildTokenCount(child.outputTokens)}`,
       );
     }
     if (typeof child.turns === "number" && child.turns > 0) {
-      parts.push(`↻ ${child.turns}`);
+      parts.push(`${child.turns} turn${child.turns === 1 ? "" : "s"}`);
     }
     if (typeof child.toolCount === "number" && child.toolCount > 0) {
       parts.push(`${child.toolCount} tool use${child.toolCount === 1 ? "" : "s"}`);
     }
     const dur = formatChildDuration(child.durationMs);
     if (dur) parts.push(dur);
-    if (child.model) {
-      parts.push(
-        child.thinking ? `${child.model} · thinking ${child.thinking}` : child.model,
-      );
-    }
-    const line2 = document.createElement("span");
-    line2.className = "child-session-line child-session-detail-line";
-    const cont2 = document.createElement("span");
-    cont2.className = "child-session-branch";
-    cont2.textContent = continuation;
     const detail = document.createElement("span");
     detail.className = "child-session-detail";
-    detail.textContent = `└  ${parts.join(" · ")}`;
-    line2.append(cont2, detail);
-    row.appendChild(line2);
+    detail.textContent = parts.join(" · ");
+    detail.title = detail.textContent;
+    content.appendChild(detail);
 
     if (child.preview) {
-      const line3 = document.createElement("span");
-      line3.className = "child-session-line child-session-preview-line";
-      const cont3 = document.createElement("span");
-      cont3.className = "child-session-branch";
-      cont3.textContent = continuation;
       const preview = document.createElement("span");
       preview.className = "child-session-preview";
       preview.textContent = child.preview;
       preview.title = child.preview;
-      line3.append(cont3, preview);
-      row.appendChild(line3);
+      content.appendChild(preview);
     }
 
+    const chevron = document.createElement("span");
+    chevron.className = "child-session-chevron";
+    chevron.textContent = "›";
+    chevron.setAttribute("aria-hidden", "true");
+
+    row.append(icon, content, chevron);
     row.addEventListener("click", () => childSessionViewer?.open(child));
     rows.appendChild(row);
   });
