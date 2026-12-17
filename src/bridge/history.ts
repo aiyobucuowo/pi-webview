@@ -245,6 +245,19 @@ export async function readSessionUserMessages(
   };
 }
 
+/** Index (in the branch message array) of the message produced by an entry id. */
+export async function findSessionEntryIndex(
+  path: string,
+  entryId: string,
+): Promise<{ index: number; total: number; signature: string } | null> {
+  if (!path || !path.endsWith(".jsonl") || !entryId) return null;
+  const history = await loadHistory(path);
+  if (!history) return null;
+  const index = history.entryIds.indexOf(entryId);
+  if (index < 0) return null;
+  return { index, total: history.messages.length, signature: history.signature };
+}
+
 export async function readSessionHistoryWindow(
   path: string,
   opts: { limit?: number; before?: number } = {},

@@ -181,6 +181,16 @@ export type IdeRequest =
   | { type: "openNewChat"; id?: string }
   | { type: "getBalance"; provider: string; id?: string; baseUrl?: string }
   | { type: "listSessions"; workspace?: string; workspaces?: string[]; id?: string }
+  | {
+      type: "searchSessions";
+      query: string;
+      category?: string;
+      workspaces?: string[];
+      maxResults?: number;
+      id?: string;
+    }
+  | { type: "listSessionTools"; workspaces?: string[]; id?: string }
+  | { type: "getSessionEntryIndex"; path: string; entryId: string; id?: string }
   | { type: "getWorkspace"; id?: string }
   | { type: "getVersion"; id?: string }
   | { type: "getCliFlags"; sessionPath?: string; id?: string }
@@ -355,6 +365,36 @@ export interface SessionInfo {
   /** on-disk size in bytes of the session JSONL file */
   sizeBytes?: number;
   mtime?: number;
+}
+
+export interface SessionSearchMatch {
+  category: "user" | "assistant" | "tool";
+  toolName?: string;
+  source?: "call" | "result";
+  snippet: string;
+  timestamp?: string;
+  entryId?: string;
+}
+
+export interface SessionSearchResult {
+  path: string;
+  cwd?: string;
+  name?: string;
+  updated?: number;
+  count: number;
+  matches: SessionSearchMatch[];
+}
+
+export interface SessionSearchResponse {
+  query: string;
+  category: string;
+  results: SessionSearchResult[];
+  totalMatches: number;
+}
+
+export interface SessionToolInfo {
+  name: string;
+  count: number;
 }
 
 export interface SessionListResult {

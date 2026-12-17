@@ -6,6 +6,7 @@
 // Transparent bidirectional forwarding of JSONL frames per channel — no
 // broadcast between clients.
 
+import { searchSessions, listSessionTools } from "./search.ts";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import {
@@ -37,7 +38,9 @@ import { createMockIde } from "./mock-ide.ts";
 import { ConfigStore, readCompactionSettings, readThinkingSettings } from "./config.ts";
 import { PersistentSession } from "./persistent-session.ts";
 import { compactHistoryResponse } from "../ide/agent-stop.ts";
-import { readSessionHistoryWindow, readSessionUserMessages } from "./history.ts";
+import { readSessionHistoryWindow, readSessionUserMessages,
+  findSessionEntryIndex,
+} from "./history.ts";
 import { listWorkspaceDirectory, readWorkspaceFile } from "./workspace-files.ts";
 import {
   listSessions,
@@ -896,6 +899,63 @@ function main(): void {
             error: `folder listing failed: ${err instanceof Error ? err.message : String(err)}`,
           });
         }
+        return;
+      }
+      if (req.type === "searchSessions") {
+        try {
+          const whitelist = Array.isArray(req.workspaces)
+            ? req.workspaces.filter(
+                (entry): entry is string => typeof entry === "string" && !!entry.trim(),
+              )
+            : undefined;
+          respond(req.id ?? "", {
+            ok: true,
+            data: searchSessions({
+              query: typeof req.query === "string" ? req.query : "",
+              category: typeof req.category === "string" ? req.category : "all",
+              workspaces: whitelist,
+              maxResults: req.maxResults,
+            }),
+          });
+        } catch (err) {
+          respond(req.id ?? "", {
+            ok: false,
+            error: `search failed: ${err instanceof Error ? err.message : String(err)}`,
+          });
+        }
+        return;
+      }
+      if (req.type === "listSessionTools") {
+        try {
+          const whitelist = Array.isArray(req.workspaces)
+            ? req.workspaces.filter(
+                (entry): entry is string => typeof entry === "string" && !!entry.trim(),
+              )
+            : undefined;
+          respond(req.id ?? "", {
+            ok: true,
+            data: { tools: listSessionTools({ workspaces: whitelist }) },
+          });
+        } catch (err) {
+          respond(req.id ?? "", {
+            ok: false,
+            error: `tool list failed: ${err instanceof Error ? err.message : String(err)}`,
+          });
+        }
+        return;
+      }
+      if (req.type === "getSessionEntryIndex") {
+        void findSessionEntryIndex(req.path, req.entryId)
+          .then((data) => {
+            if (data) respond(req.id ?? "", { ok: true, data });
+            else respond(req.id ?? "", { ok: false, error: "entry not found" });
+          })
+          .catch((err: unknown) => {
+            respond(req.id ?? "", {
+              ok: false,
+              error: `entry index failed: ${err instanceof Error ? err.message : String(err)}`,
+            });
+          });
         return;
       }
       if (req.type === "getHistoryWindow") {

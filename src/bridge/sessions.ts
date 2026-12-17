@@ -127,6 +127,48 @@ function sessionMetadata(path: string): SessionMetadata {
 
 // Updated info of ONE session (to update the name/title at turn end without
 // re-reading all files).
+/** Session jsonl files of the given workspaces (or every workspace when omitted),
+ *  most recently modified first. Used by whitelist search so closed workspaces
+ *  are never read. */
+export function listSessionFiles(
+  workspaces?: string[],
+  dir: string = defaultSessionDir(),
+): string[] {
+  let projectDirs: string[];
+  try {
+    projectDirs = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  if (workspaces) {
+    projectDirs = projectDirs.filter((folder) =>
+      workspaces.some((target) => projectFolderMatches(folder, target)),
+    );
+  }
+  const files: Array<{ path: string; mtime: number }> = [];
+  for (const folder of projectDirs) {
+    const projPath = join(dir, folder);
+    let entries: string[];
+    try {
+      entries = readdirSync(projPath);
+    } catch {
+      continue;
+    }
+    for (const name of entries) {
+      if (!name.endsWith(".jsonl")) continue;
+      const path = join(projPath, name);
+      try {
+        const st = statSync(path);
+        if (st.isFile()) files.push({ path, mtime: st.mtimeMs });
+      } catch {
+        // ignore vanished file
+      }
+    }
+  }
+  files.sort((a, b) => b.mtime - a.mtime);
+  return files.map((f) => f.path);
+}
+
 export function getSessionInfo(path: string): SessionInfo {
   return sessionMetadata(path).info;
 }
