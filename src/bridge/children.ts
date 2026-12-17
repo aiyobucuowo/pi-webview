@@ -9,11 +9,7 @@ import { closeSync, openSync, readFileSync, readSync, readdirSync, statSync } fr
 import { basename, join, relative } from "node:path";
 import type { ChildSessionInfo } from "../ide/protocol.ts";
 import { samePath } from "../ide/paths.ts";
-import {
-  decodeProjectFolder,
-  defaultSessionDir,
-  getSessionInfo,
-} from "./sessions.ts";
+import { decodeProjectFolder, defaultSessionDir } from "./sessions.ts";
 
 interface SessionHeader {
   type?: unknown;
@@ -142,6 +138,9 @@ function num(value: unknown): number {
 interface ChildSummary {
   signature: string;
   status: ChildSessionInfo["status"];
+  name?: string;
+  updated?: number;
+  messageCount?: number;
   task?: string;
   preview?: string;
   model?: string;
@@ -178,6 +177,9 @@ function readChildSummary(path: string, header: SessionHeader): ChildSummary | n
     return null;
   }
   let taskText = "";
+  let name: string | undefined;
+  let modelChangeModel: string | undefined;
+  let messageCount = 0;
   let lastAssistant:
     | {
         stopReason?: unknown;
@@ -193,14 +195,27 @@ function readChildSummary(path: string, header: SessionHeader): ChildSummary | n
   let outputTokens = 0;
   let lastTs: number | undefined;
   for (const line of raw.split("\n")) {
-    if (!line || line.indexOf('"message"') === -1) continue;
+    if (!line || line.indexOf('"type"') === -1) continue;
     let entry: Record<string, unknown>;
     try {
       entry = JSON.parse(line) as Record<string, unknown>;
     } catch {
       continue;
     }
+    if (entry.type === "session_info" && typeof entry.name === "string") {
+      name = entry.name;
+      continue;
+    }
+    if (
+      entry.type === "model_change" &&
+      typeof entry.provider === "string" &&
+      typeof entry.modelId === "string"
+    ) {
+      modelChangeModel = entry.modelId;
+      continue;
+    }
     if (entry.type !== "message") continue;
+    messageCount += 1;
     const msg = (entry.message ?? {}) as Record<string, unknown>;
     const role = typeof msg.role === "string" ? msg.role : "";
     if (!role || role === "system") continue;
@@ -250,14 +265,17 @@ function readChildSummary(path: string, header: SessionHeader): ChildSummary | n
     Number.isFinite(headerTs) && lastTs !== undefined && lastTs >= headerTs
       ? lastTs - headerTs
       : undefined;
+  const model =
+    typeof lastAssistant?.model === "string" ? lastAssistant.model : modelChangeModel;
   const summary: ChildSummary = {
     signature,
     status,
+    ...(name ? { name } : {}),
+    updated: lastTs ?? st.mtimeMs,
+    ...(messageCount > 0 ? { messageCount } : {}),
     ...(taskText ? { task: taskLine(taskText) } : {}),
     ...(lastAssistant?.text ? { preview: firstLine(lastAssistant.text) } : {}),
-    ...(typeof lastAssistant?.model === "string"
-      ? { model: lastAssistant.model }
-      : {}),
+    ...(model ? { model } : {}),
     ...(typeof lastAssistant?.thinking === "string"
       ? { thinking: lastAssistant.thinking }
       : {}),
@@ -282,7 +300,15 @@ export function listChildSessions(
 ): ChildSessionInfo[] {
   if (!parentPath) return [];
   const files: string[] = [];
-  collectJsonl(dir, files, 0);
+  // Only the project folder containing the parent session can hold its
+  // children; scanning the whole sessions root on every refresh was wasteful.
+  const relativeParent = relative(dir, parentPath);
+  const parentParts = relativeParent.split(/[\\/]/).filter(Boolean);
+  const scanRoot =
+    parentParts.length >= 2 && !relativeParent.startsWith("..")
+      ? join(dir, parentParts[0] ?? "")
+      : dir;
+  collectJsonl(scanRoot, files, 0);
   interface Candidate {
     path: string;
     header: SessionHeader;
@@ -315,34 +341,26 @@ export function listChildSessions(
   const children: ChildSessionInfo[] = [];
   for (const candidate of byKey.values()) {
     const { path, header } = candidate;
-    let info: ReturnType<typeof getSessionInfo> | null = null;
-    try {
-      info = getSessionInfo(path);
-    } catch {
-      info = null;
-    }
     const summary = readChildSummary(path, header);
     const cwd =
-      info?.cwd ??
       (typeof header.cwd === "string" ? header.cwd : undefined) ??
       cwdFromSessionPath(path, dir);
     children.push({
       path,
       ...(typeof header.id === "string" ? { id: header.id } : {}),
-      ...(info?.name ? { name: info.name } : {}),
+      ...(summary?.name ? { name: summary.name } : {}),
       ...(cwd ? { cwd } : {}),
       ...(typeof header.timestamp === "string" ? { createdAt: header.timestamp } : {}),
-      ...(info
-        ? {
-            updated: info.lastActivity ?? info.mtime,
-            messageCount: info.messageCount,
-          }
-        : {}),
       ...(summary
         ? {
             status: summary.status,
+            ...(summary.updated !== undefined ? { updated: summary.updated } : {}),
+            ...(summary.messageCount !== undefined
+              ? { messageCount: summary.messageCount }
+              : {}),
             ...(summary.task ? { task: summary.task } : {}),
             ...(summary.preview ? { preview: summary.preview } : {}),
+            ...(summary.model ? { model: summary.model } : {}),
             ...(summary.thinking ? { thinking: summary.thinking } : {}),
             ...(summary.turns ? { turns: summary.turns } : {}),
             ...(summary.toolCount ? { toolCount: summary.toolCount } : {}),
@@ -352,9 +370,6 @@ export function listChildSessions(
               ? { durationMs: summary.durationMs }
               : {}),
           }
-        : {}),
-      ...(summary?.model || info?.model?.id
-        ? { model: summary?.model || info?.model?.id }
         : {}),
     });
   }

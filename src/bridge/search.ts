@@ -22,6 +22,7 @@ interface SearchRecord {
   toolName?: string;
   source?: "call" | "result";
   text: string;
+  lower: string;
   timestamp?: string;
   entryId?: string;
 }
@@ -33,7 +34,16 @@ interface FileIndex {
 }
 
 const indexCache = new Map<string, FileIndex>();
-const INDEX_LIMIT = 24;
+const INDEX_LIMIT = 96;
+// Bound both the number of cached files and their total text footprint so
+// searching many large sessions cannot grow the bridge memory unboundedly.
+const INDEX_TEXT_BUDGET = 24_000_000;
+const MAX_RECORD_TEXT = 16_000;
+let indexTextChars = 0;
+
+function clipRecordText(text: string): string {
+  return text.length > MAX_RECORD_TEXT ? text.slice(0, MAX_RECORD_TEXT) : text;
+}
 
 function contentText(content: unknown): string {
   if (typeof content === "string") return content;
@@ -86,6 +96,10 @@ function buildIndex(path: string): FileIndex | null {
     if (!name) return;
     tools.set(name, (tools.get(name) ?? 0) + 1);
   };
+  const pushRecord = (rec: Omit<SearchRecord, "lower">): void => {
+    const text = clipRecordText(rec.text);
+    records.push({ ...rec, text, lower: text.toLowerCase() });
+  };
   for (const line of raw.split("\n")) {
     if (!line || line.indexOf('"message"') === -1) continue;
     let entry: Record<string, unknown>;
@@ -107,7 +121,7 @@ function buildIndex(path: string): FileIndex | null {
     if (role === "user") {
       const text = contentText(msg.content).trim();
       if (text) {
-        records.push({ category: "user", text, timestamp, entryId });
+        pushRecord({ category: "user", text, timestamp, entryId });
       }
     } else if (role === "assistant") {
       const blocks = Array.isArray(msg.content)
@@ -123,7 +137,7 @@ function buildIndex(path: string): FileIndex | null {
           if (typeof block.id === "string") toolNameById.set(block.id, name);
           countTool(name);
           const args = argsText(block.arguments);
-          records.push({
+          pushRecord({
             category: "tool",
             toolName: name,
             source: "call",
@@ -135,7 +149,7 @@ function buildIndex(path: string): FileIndex | null {
       }
       const text = textParts.join("\n").trim();
       if (text) {
-        records.push({ category: "assistant", text, timestamp, entryId });
+        pushRecord({ category: "assistant", text, timestamp, entryId });
       }
     } else if (role === "toolResult") {
       const callId = typeof msg.toolCallId === "string" ? msg.toolCallId : "";
@@ -146,7 +160,7 @@ function buildIndex(path: string): FileIndex | null {
       if (!tools.has(name)) tools.set(name, 0);
       const text = contentText(msg.content).trim();
       if (text) {
-        records.push({
+        pushRecord({
           category: "tool",
           toolName: name,
           source: "result",
@@ -158,11 +172,25 @@ function buildIndex(path: string): FileIndex | null {
     }
   }
   const index: FileIndex = { signature, records, tools };
+  const indexChars = records.reduce((sum, rec) => sum + rec.text.length, 0);
+  const previous = indexCache.get(path);
+  if (previous) {
+    indexTextChars -= previous.records.reduce((sum, rec) => sum + rec.text.length, 0);
+  }
+  indexCache.delete(path);
   indexCache.set(path, index);
-  while (indexCache.size > INDEX_LIMIT) {
+  indexTextChars += indexChars;
+  while (
+    indexCache.size > INDEX_LIMIT ||
+    (indexTextChars > INDEX_TEXT_BUDGET && indexCache.size > 1)
+  ) {
     const oldest = indexCache.keys().next().value;
     if (oldest === undefined) break;
+    const old = indexCache.get(oldest);
     indexCache.delete(oldest);
+    if (old) {
+      indexTextChars -= old.records.reduce((sum, rec) => sum + rec.text.length, 0);
+    }
   }
   return index;
 }
@@ -183,7 +211,7 @@ export function searchSessions(opts: {
   const query = opts.query ?? "";
   const category = opts.category || "all";
   const terms = query
-    .toLocaleLowerCase()
+    .toLowerCase()
     .split(/\s+/)
     .filter(Boolean);
   const maxResults = Math.min(200, Math.max(1, Math.round(opts.maxResults ?? 60)));
@@ -219,8 +247,7 @@ export function searchSessions(opts: {
     let count = 0;
     for (const rec of index.records) {
       if (!matchesCategory(rec)) continue;
-      const lower = rec.text.toLocaleLowerCase();
-      if (!terms.every((term) => lower.includes(term))) continue;
+      if (!terms.every((term) => rec.lower.includes(term))) continue;
       count += 1;
       if (matches.length >= 12) continue;
       matches.push({
@@ -249,7 +276,7 @@ export function searchSessions(opts: {
 
 function makeSnippet(text: string, terms: string[]): string {
   const flat = text.replace(/\s+/g, " ").trim();
-  const lower = flat.toLocaleLowerCase();
+  const lower = flat.toLowerCase();
   let pos = -1;
   for (const term of terms) {
     const idx = lower.indexOf(term);

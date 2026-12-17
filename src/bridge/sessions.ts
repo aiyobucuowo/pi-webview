@@ -104,6 +104,7 @@ interface SessionMetadata {
 }
 
 const infoCache = new Map<string, SessionMetadata>();
+const INFO_CACHE_LIMIT = 300;
 
 function sessionMetadata(path: string): SessionMetadata {
   const info: SessionInfo = { path };
@@ -111,11 +112,21 @@ function sessionMetadata(path: string): SessionMetadata {
   try {
     const { mtimeMs, size } = statSync(path);
     const hit = infoCache.get(path);
-    if (hit && hit.info.mtime === mtimeMs && hit.info.sizeBytes === size) return hit;
+    if (hit && hit.info.mtime === mtimeMs && hit.info.sizeBytes === size) {
+      infoCache.delete(path);
+      infoCache.set(path, hit);
+      return hit;
+    }
     info.mtime = mtimeMs;
     info.sizeBytes = size;
     const metadata = readSessionInfo(info);
+    infoCache.delete(path);
     infoCache.set(path, metadata);
+    while (infoCache.size > INFO_CACHE_LIMIT) {
+      const oldest = infoCache.keys().next().value;
+      if (oldest === undefined) break;
+      infoCache.delete(oldest);
+    }
     return metadata;
   } catch {
     // Keep an already decoded header, but never cache a failed read or use

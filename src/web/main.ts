@@ -3579,7 +3579,12 @@ els.sidebarSearchCategory.addEventListener("focus", () => {
 els.sidebarSessions.addEventListener("pointerover", (e) => {
   const item = (e.target as HTMLElement).closest<HTMLElement>(".session-item[data-path]");
   const path = item?.dataset.path;
-  if (path) void prefetchSessionWindow(path);
+  if (path) scheduleSidebarPrefetch(path);
+});
+els.sidebarSessions.addEventListener("pointerout", (e) => {
+  const item = (e.target as HTMLElement).closest<HTMLElement>(".session-item[data-path]");
+  const path = item?.dataset.path;
+  if (path) cancelSidebarPrefetch(path);
 });
 
 els.treeBtn.addEventListener("click", () => {
@@ -5109,6 +5114,7 @@ function scrollToSearchTarget(el: HTMLElement): void {
 async function ensureHistoryIndexLoaded(path: string, index: number): Promise<void> {
   if (historyWindowRebuildBlocked()) return;
   let guard = 0;
+  let loadedOlder = false;
   while (
     historyWindow &&
     historyWindow.path === path &&
@@ -5122,19 +5128,21 @@ async function ensureHistoryIndexLoaded(path: string, index: number): Promise<vo
     if (historyWindowRebuildBlocked()) return;
     if (!older || !historyWindow || historyWindow.path !== path) return;
     if (older.signature !== historyWindow.signature) return;
-    const scroller = els.messages;
-    const prevHeight = scroller.scrollHeight;
-    const prevTop = scroller.scrollTop;
-    const merged: HistoryWindowState = {
+    historyWindow = {
       ...historyWindow,
       start: older.start,
       messages: [...older.messages, ...historyWindow.messages],
     };
-    historyWindow = merged;
-    renderWindowHistory(merged, false, true);
+    loadedOlder = true;
+    if (older.start === 0) break;
+  }
+  if (loadedOlder && historyWindow && historyWindow.path === path) {
+    const scroller = els.messages;
+    const prevHeight = scroller.scrollHeight;
+    const prevTop = scroller.scrollTop;
+    renderWindowHistory(historyWindow, false, true);
     scroller.scrollTop = prevTop + (scroller.scrollHeight - prevHeight);
     updateLoadOlderButton();
-    if (older.start === 0) break;
   }
 }
 
@@ -5207,6 +5215,8 @@ let childSessions: ChildSessionInfo[] = [];
 let childSessionsFor: string | null = null;
 let childSessionsSeq = 0;
 let childSessionsTimer: number | null = null;
+let childSessionsLastRefreshAt = 0;
+const CHILD_SESSIONS_MIN_INTERVAL_MS = 1_500;
 let childSessionViewer: ChildSessionViewerController | null = null;
 const CHILD_SESSIONS_COLLAPSED_KEY = "pi-webview-child-sessions-collapsed";
 let childSessionsCollapsed = false;
@@ -5369,17 +5379,28 @@ function renderChildSessionsBar(): void {
     rows.appendChild(row);
   });
 }
-function scheduleChildSessionsRefresh(delay = 400): void {
-  if (childSessionsTimer !== null) return;
+function scheduleChildSessionsRefresh(delay = 400, force = false): void {
+  if (!currentSessionPath) return;
+  if (childSessionsTimer !== null) {
+    if (!force) return;
+    window.clearTimeout(childSessionsTimer);
+    childSessionsTimer = null;
+  }
+  let wait = delay;
+  if (!force) {
+    const since = Date.now() - childSessionsLastRefreshAt;
+    wait = Math.max(delay, CHILD_SESSIONS_MIN_INTERVAL_MS - since);
+  }
   childSessionsTimer = window.setTimeout(() => {
     childSessionsTimer = null;
     void refreshChildSessions();
-  }, delay);
+  }, wait);
 }
 
 async function refreshChildSessions(): Promise<void> {
   const path = currentSessionPath;
   const seq = ++childSessionsSeq;
+  childSessionsLastRefreshAt = Date.now();
   if (!path) {
     childSessions = [];
     childSessionsFor = null;
@@ -5413,7 +5434,7 @@ function populateSidebar(): void {
       renderChildSessionsBar();
     }
     childSessionsFor = null;
-    if (currentSessionPath) scheduleChildSessionsRefresh(120);
+    if (currentSessionPath) scheduleChildSessionsRefresh(120, true);
   }
   filePanel?.syncWorkspace();
   fileTabs?.syncWorkspace(workspacePath);
@@ -5731,7 +5752,7 @@ async function refreshSessionsOnce(
   if (startupRpcBlocked) return false;
   const historyLoaded = await loadHistory();
   if (!isCurrentSession(epoch)) return false;
-  scheduleChildSessionsRefresh(100);
+  scheduleChildSessionsRefresh(100, true);
   updateSteerPlaceholder();
   if (showResumeNotice && historyLoaded && sessionHasMessages && !working) {
     let info = currentSession();
@@ -5827,18 +5848,42 @@ function tryRestoreThreadFromCache(path: string): boolean {
 // Prefetch session windows on sidebar hover so a click has the data ready.
 const prefetchedWindows = new Map<string, HistoryWindowState>();
 const prefetchInFlight = new Set<string>();
+const PREFETCH_MAX_BYTES = 8 * 1024 * 1024;
+let sidebarPrefetchTimer: number | null = null;
+let sidebarPrefetchPath: string | null = null;
+
+function scheduleSidebarPrefetch(path: string): void {
+  if (!path || path === currentSessionPath) return;
+  if (sidebarPrefetchTimer !== null) window.clearTimeout(sidebarPrefetchTimer);
+  sidebarPrefetchPath = path;
+  sidebarPrefetchTimer = window.setTimeout(() => {
+    sidebarPrefetchTimer = null;
+    const target = sidebarPrefetchPath;
+    sidebarPrefetchPath = null;
+    if (target) void prefetchSessionWindow(target);
+  }, 180);
+}
+
+function cancelSidebarPrefetch(path: string): void {
+  if (sidebarPrefetchPath !== path) return;
+  if (sidebarPrefetchTimer !== null) window.clearTimeout(sidebarPrefetchTimer);
+  sidebarPrefetchTimer = null;
+  sidebarPrefetchPath = null;
+}
 
 async function prefetchSessionWindow(path: string): Promise<void> {
   if (!path || path === currentSessionPath) return;
   if (prefetchedWindows.has(path) || threadDomCache.has(path)) return;
-  if (prefetchInFlight.has(path)) return;
+  if (prefetchInFlight.has(path) || prefetchInFlight.size >= 2) return;
+  const info = sessions.find((candidate) => candidate.path === path);
+  if (info?.sizeBytes && info.sizeBytes > PREFETCH_MAX_BYTES) return;
   prefetchInFlight.add(path);
   try {
     const win = await fetchHistoryWindow(path);
     if (win) {
       prefetchedWindows.delete(path);
       prefetchedWindows.set(path, win);
-      while (prefetchedWindows.size > 8) {
+      while (prefetchedWindows.size > 6) {
         const oldest = prefetchedWindows.keys().next().value;
         if (oldest === undefined) break;
         prefetchedWindows.delete(oldest);
@@ -6080,6 +6125,7 @@ async function handleUserRailJump(index: number, domFallback: boolean): Promise<
   const path = currentSessionPath;
   if (!path) return;
   let guard = 0;
+  let loadedOlder = false;
   while (
     historyWindow &&
     historyWindow.path === path &&
@@ -6093,19 +6139,21 @@ async function handleUserRailJump(index: number, domFallback: boolean): Promise<
     if (historyWindowRebuildBlocked()) return;
     if (!older || !historyWindow || historyWindow.path !== path) return;
     if (older.signature !== historyWindow.signature) return;
-    const scroller = els.messages;
-    const prevHeight = scroller.scrollHeight;
-    const prevTop = scroller.scrollTop;
-    const merged: HistoryWindowState = {
+    historyWindow = {
       ...historyWindow,
       start: older.start,
       messages: [...older.messages, ...historyWindow.messages],
     };
-    historyWindow = merged;
-    renderWindowHistory(merged, false, true);
+    loadedOlder = true;
+    if (older.start === 0) break;
+  }
+  if (loadedOlder && historyWindow && historyWindow.path === path) {
+    const scroller = els.messages;
+    const prevHeight = scroller.scrollHeight;
+    const prevTop = scroller.scrollTop;
+    renderWindowHistory(historyWindow, false, true);
     scroller.scrollTop = prevTop + (scroller.scrollHeight - prevHeight);
     updateLoadOlderButton();
-    if (older.start === 0) break;
   }
   const win = historyWindow;
   if (!win || win.path !== path) return;
@@ -6754,7 +6802,8 @@ let thinkingSlot: HTMLElement | null = null;
 let currentText: HTMLElement | null = null;
 let assistantStreamPrepared = false;
 let markdownAccum = "";
-let renderPending = false;
+let markdownRenderTimer: ReturnType<typeof setTimeout> | null = null;
+const MARKDOWN_RENDER_INTERVAL_MS = 80;
 let thinkingEl: HTMLElement | null = null;
 let thinkingContentEl: HTMLElement | null = null;
 let thinkingSpinnerEl: HTMLElement | null = null;
@@ -6875,12 +6924,33 @@ function addMsg(
   // History rendering (including older pages loaded on demand) must keep every
   // message: the sliding window is already applied to the data slice.
   if (!renderingHistory) {
+    let trimmed = false;
     while (els.thread.children.length > historyLimit) {
       els.thread.firstElementChild?.remove();
+      trimmed = true;
     }
+    if (trimmed) pruneDetachedToolState();
   }
   scrollToBottom();
   return wrapper;
+}
+
+function pruneDetachedToolState(): void {
+  const removedIds = new Set<string>();
+  for (const [id, card] of toolCardsById) {
+    if (!card.isConnected) {
+      removedIds.add(id);
+      toolCardsById.delete(id);
+    }
+  }
+  for (const id of removedIds) {
+    toolOutputPre.delete(id);
+    toolStartTimes.delete(id);
+    askUserInfoByTool.delete(id);
+  }
+  for (const [id, pre] of toolOutputPre) {
+    if (!pre.isConnected) toolOutputPre.delete(id);
+  }
 }
 
 // Distance at which scrolling back down resumes automatic following. Keep it
@@ -7349,7 +7419,10 @@ function prepareAssistantStream(): void {
   if (currentMsg || assistantStreamPrepared) return;
   assistantStreamPrepared = true;
   markdownAccum = "";
-  renderPending = false;
+  if (markdownRenderTimer !== null) {
+    clearTimeout(markdownRenderTimer);
+    markdownRenderTimer = null;
+  }
   thinkingEl = null;
   thinkingContentEl = null;
   thinkingSpinnerEl = null;
@@ -7387,14 +7460,13 @@ function openAssistantBubble(timestamp = pendingAssistantTimestamp): void {
 // --- markdown streaming -----------------------------------------------------
 
 function scheduleMarkdownRender(): void {
-  if (renderPending) return;
-  renderPending = true;
-  requestAnimationFrame(() => {
-    renderPending = false;
+  if (markdownRenderTimer !== null) return;
+  markdownRenderTimer = setTimeout(() => {
+    markdownRenderTimer = null;
     if (currentText) {
       currentText.innerHTML = renderMarkdown(markdownAccum);
     }
-  });
+  }, MARKDOWN_RENDER_INTERVAL_MS);
 }
 
 // --- thinking with loader (no <details>: bar + label + spinner + timer) -----

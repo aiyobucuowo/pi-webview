@@ -1,7 +1,15 @@
 // Workspace file browser for the right-hand file panel. All access is limited
 // to the active workspace directory.
 
-import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import {
+  closeSync,
+  openSync,
+  readFileSync,
+  readSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 
 export interface WorkspaceFileEntry {
@@ -91,6 +99,23 @@ export function listWorkspaceDirectory(folder: string, workspace: string): Works
   return { path: target, entries };
 }
 
+function readPrefix(path: string, maxBytes: number): Buffer {
+  const fd = openSync(path, "r");
+  try {
+    const limit = Math.max(0, Math.floor(maxBytes));
+    const buffer = Buffer.allocUnsafe(limit);
+    let offset = 0;
+    while (offset < limit) {
+      const bytes = readSync(fd, buffer, offset, limit - offset, offset);
+      if (bytes <= 0) break;
+      offset += bytes;
+    }
+    return offset === limit ? buffer : buffer.subarray(0, offset);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 export function readWorkspaceFile(file: string, workspace: string): WorkspaceFileContent {
   const target = resolve(workspace, file || "");
   if (!isInsideWorkspace(target, workspace)) throw new Error("path outside workspace");
@@ -110,13 +135,13 @@ export function readWorkspaceFile(file: string, workspace: string): WorkspaceFil
       dataUrl: `data:${imageMime};base64,${data.toString("base64")}`,
     };
   }
-  const buffer = readFileSync(target);
-  const binary = buffer.subarray(0, 8192).includes(0);
+  // Sniff binary with an 8KB prefix instead of reading the whole file first.
+  const binary = readPrefix(target, 8192).includes(0);
   if (binary || (!TEXT_EXTENSIONS.has(ext) && ext !== "")) {
     return { path: target, name, kind: "binary", size: st.size };
   }
-  const truncated = buffer.length > MAX_TEXT_BYTES;
-  const slice = truncated ? buffer.subarray(0, MAX_TEXT_BYTES) : buffer;
+  const truncated = st.size > MAX_TEXT_BYTES;
+  const slice = readPrefix(target, Math.min(st.size, MAX_TEXT_BYTES));
   return {
     path: target,
     name,
