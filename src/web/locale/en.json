@@ -494,6 +494,12 @@
     "cloneSession": "Clone current session",
     "treeNavigateBusy": "Finish the current task before navigating the session tree.",
     "treeNavigateFailed": "Tree navigation failed or was cancelled.",
-    "closeWorkspace": "Close this workspace (sessions are kept)"
+    "closeWorkspace": "Close this workspace (sessions are kept)",
+    "relationsTitle": "Session relationships",
+    "relationsButton": "Session relationships",
+    "relationsNote": "Relationships come from pi session metadata (fork/clone create a derived session). Click a session to switch to it.",
+    "relationsCurrent": "current",
+    "relationsDerived": "Derived session (fork/clone)",
+    "relationsNoRelated": "No related sessions yet — fork or clone a session to create a relationship."
   }
 }

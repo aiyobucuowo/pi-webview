@@ -115,6 +115,7 @@ import { initFilePanel, type FilePanelController } from "./file-panel.ts";
 import { initTemplates, type TemplatesController } from "./templates.ts";
 import { initFileTabs, type FileTabsController } from "./file-tabs.ts";
 import { initUserRail, type UserRailController } from "./user-rail.ts";
+import { showSessionGraph } from "./session-graph.ts";
 import {
   closeInlineDialog,
   configureInlineDialogs,
@@ -305,6 +306,7 @@ import {
 } from "./speech-to-text.ts";
 import {
   forkIcon,
+  relationsIcon,
   treeIcon,
   trustIcon,
   sendIcon,
@@ -346,6 +348,7 @@ const els = {
   loadOlder: document.getElementById("load-older") as HTMLButtonElement,
   filesBtn: document.getElementById("btn-files") as HTMLButtonElement,
   treeBtn: document.getElementById("btn-tree") as HTMLButtonElement,
+  relationsBtn: document.getElementById("btn-relations") as HTMLButtonElement,
   sidebarClone: document.getElementById("sidebar-clone") as HTMLButtonElement,
   sidebarWorkspace: document.getElementById("sidebar-workspace") as HTMLButtonElement,
   sidebarWorkspaceIcon: document.getElementById(
@@ -2237,6 +2240,8 @@ function applyUiStrings(): void {
   els.filesBtn.title = t("filePanelTitle");
   els.treeBtn.innerHTML = treeIcon();
   els.treeBtn.title = t("treeButton");
+  els.relationsBtn.innerHTML = relationsIcon();
+  els.relationsBtn.title = t("relationsButton");
   els.sidebarClone.innerHTML = copyIcon();
   els.sidebarClone.title = t("cloneSession");
   filePanel?.refreshLabels();
@@ -3399,6 +3404,36 @@ els.sidebarSessions.addEventListener("pointerover", (e) => {
 els.treeBtn.addEventListener("click", () => {
   void openTreeViewer();
 });
+
+els.relationsBtn.addEventListener("click", () => {
+  void openSessionRelations();
+});
+
+async function openSessionRelations(): Promise<void> {
+  let list = sessions;
+  const res = await ideRequest({ type: "listSessions" });
+  if (res?.ok && res.data && typeof res.data === "object") {
+    const data = res.data as { sessions?: unknown };
+    if (Array.isArray(data.sessions)) list = data.sessions as typeof sessions;
+  }
+  showSessionGraph({
+    sessions: list,
+    currentPath: currentSessionPath,
+    labels: {
+      title: t("relationsTitle"),
+      note: t("relationsNote"),
+      current: t("relationsCurrent"),
+      derived: t("relationsDerived"),
+      noRelated: t("relationsNoRelated"),
+    },
+    displayLabel: sessionLabel,
+    relativeTime,
+    onPick: (path) => {
+      if (path === currentSessionPath) return;
+      void pickSession(path);
+    },
+  });
+}
 
 els.sidebarClone.addEventListener("click", () => {
   void runSessionMutation(rpc.clone(), "cloneCancelled");

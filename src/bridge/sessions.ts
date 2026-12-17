@@ -236,6 +236,9 @@ function readSessionInfo(info: SessionInfo): SessionMetadata {
     if (entry.type === "session") {
       info.id = typeof entry.id === "string" ? entry.id : undefined;
       info.cwd = typeof entry.cwd === "string" ? entry.cwd : undefined;
+      if (typeof entry.parentSession === "string" && entry.parentSession) {
+        info.parentSession = entry.parentSession;
+      }
     } else if (entry.type === "session_info" && typeof entry.name === "string") {
       // last name wins (including a possible clear)
       info.name = entry.name;

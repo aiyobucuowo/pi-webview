@@ -493,6 +493,12 @@
     "cloneSession": "Clona la sessione corrente",
     "treeNavigateBusy": "Completa l'attività corrente prima di navigare l'albero della sessione.",
     "treeNavigateFailed": "Navigazione dell'albero fallita o annullata.",
-    "closeWorkspace": "Chiudi questa cartella (le sessioni restano)"
+    "closeWorkspace": "Chiudi questa cartella (le sessioni restano)",
+    "relationsTitle": "Relazioni tra sessioni",
+    "relationsButton": "Relazioni tra sessioni",
+    "relationsNote": "Le relazioni vengono dai metadati delle sessioni pi (fork/clone creano una sessione derivata). Clicca una sessione per aprirla.",
+    "relationsCurrent": "attuale",
+    "relationsDerived": "Sessione derivata (fork/clone)",
+    "relationsNoRelated": "Nessuna sessione correlata: fork o clone per creare una relazione."
   }
 }

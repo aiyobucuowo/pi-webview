@@ -53,6 +53,14 @@ export function treeIcon(): string {
   return `<svg viewBox="0 0 24 24" fill="currentColor" width="15" height="15" aria-hidden="true">${TREE}</svg>`;
 }
 
+// Material "device_hub" (session relationships)
+const RELATIONS =
+  '<path d="M17 16c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3zM7 16c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3zm10-9c-1.66 0-3 1.34-3 3 0 1.31.84 2.41 2 2.82V15H8v-2.18c1.16-.41 2-1.51 2-2.82 0-1.66-1.34-3-3-3S4 8.34 4 10c0 1.31.84 2.41 2 2.82V15c0 1.1.9 2 2 2h3v2h2v-2h3c1.1 0 2-.9 2-2v-2.18c1.16-.41 2-1.51 2-2.82 0-1.66-1.34-3-3-3z"/>';
+
+export function relationsIcon(): string {
+  return `<svg viewBox="0 0 24 24" fill="currentColor" width="15" height="15" aria-hidden="true">${RELATIONS}</svg>`;
+}
+
 // Material "arrow_upward" (send)
 const SEND = '<path d="M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8-8 8z"/>';
 

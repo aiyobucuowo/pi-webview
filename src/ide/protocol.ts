@@ -341,6 +341,8 @@ export interface SessionInfo {
   id?: string;
   cwd?: string;
   name?: string;
+  /** source session file for fork/clone derived sessions (pi header field) */
+  parentSession?: string;
   /** model selected on the active branch of the saved session */
   model?: { provider: string; id: string };
   firstMessage?: string;
