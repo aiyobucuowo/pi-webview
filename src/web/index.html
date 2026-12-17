@@ -119,6 +119,7 @@
           class="icon-btn"
           title="Aggiorna pi e le estensioni"
         ></button>
+        <button id="btn-files" class="icon-btn" type="button" title="File"></button>
         <button id="btn-reload" class="icon-btn" title="Ricarica"></button>
         <button
           id="btn-settings"
@@ -332,6 +333,29 @@
             </div>
             <div class="settings-note" id="settings-hidden-status-note"></div>
             <div id="settings-hidden-status-list" class="hidden-status-list"></div>
+          </div>
+          <div class="settings-subsection">
+            <div class="settings-subsection-title" id="settings-prompts-title">
+              Prompts
+            </div>
+            <div class="settings-row">
+              <label id="settings-quick-phrases-label" for="settings-quick-phrases">
+                Quick phrases
+              </label>
+            </div>
+            <textarea
+              id="settings-quick-phrases"
+              class="field-text settings-quick-phrases"
+              rows="3"
+            ></textarea>
+            <div class="settings-note" id="settings-quick-phrases-note"></div>
+            <div class="settings-subsection-title" id="settings-templates-title">
+              Prompt templates
+            </div>
+            <div id="settings-templates-list" class="templates-list"></div>
+            <button id="settings-template-add" class="btn" type="button">
+              Add template
+            </button>
           </div>
           <!-- sub-group: notifications (default + per-session override) -->
           <div class="settings-subsection">
@@ -555,6 +579,80 @@
       </div>
     </div>
 
+    <!-- prompt template picker -->
+    <div id="template-picker" class="modal-backdrop" hidden>
+      <div class="modal template-picker-dialog">
+        <div class="modal-head">
+          <span id="template-picker-title" class="modal-title">Templates</span>
+          <button id="template-picker-close" class="icon-btn" type="button" title="Chiudi">
+            ✕
+          </button>
+        </div>
+        <div id="template-picker-list" class="template-picker-list"></div>
+      </div>
+    </div>
+
+    <!-- prompt template editor -->
+    <div id="template-editor" class="modal-backdrop" hidden>
+      <div class="modal template-editor-dialog">
+        <div class="modal-head">
+          <span id="template-editor-title" class="modal-title">Template</span>
+          <button id="template-editor-close" class="icon-btn" type="button" title="Chiudi">
+            ✕
+          </button>
+        </div>
+        <div class="template-editor-body">
+          <div class="settings-row">
+            <label id="template-editor-icon-label" for="template-editor-icon">Icon</label>
+            <input
+              id="template-editor-icon"
+              class="field-text template-icon-input"
+              type="text"
+              maxlength="4"
+            />
+          </div>
+          <div class="settings-row">
+            <label id="template-editor-name-label" for="template-editor-name">Name</label>
+            <input id="template-editor-name" class="field-text" type="text" />
+          </div>
+          <div class="settings-row">
+            <label id="template-editor-desc-label" for="template-editor-desc">
+              Description
+            </label>
+            <input id="template-editor-desc" class="field-text" type="text" />
+          </div>
+          <div class="settings-row">
+            <label id="template-editor-command-label" for="template-editor-command">
+              Command
+            </label>
+            <input
+              id="template-editor-command"
+              class="field-text"
+              type="text"
+              placeholder="pr"
+              spellcheck="false"
+            />
+          </div>
+          <div class="settings-row">
+            <label id="template-editor-prompt-label" for="template-editor-prompt">
+              Prompt
+            </label>
+          </div>
+          <textarea
+            id="template-editor-prompt"
+            class="field-text template-editor-prompt"
+            rows="8"
+          ></textarea>
+          <div id="template-editor-error" class="settings-note"></div>
+        </div>
+        <div class="modal-actions">
+          <button id="template-editor-delete" class="btn" type="button">Delete</button>
+          <button id="template-editor-cancel" class="btn" type="button">Cancel</button>
+          <button id="template-editor-save" class="btn primary" type="button">Save</button>
+        </div>
+      </div>
+    </div>
+
     <!-- VS Code restores the last focused element before native copy/cut/paste.
          Let text selection focus the chat instead of restoring the composer and
          clearing the selection. A negative tabindex adds no extra Tab stop. -->
@@ -563,6 +661,9 @@
         <span class="spinner"></span>
         <span id="switch-indicator-text">Caricamento…</span>
       </div>
+      <button id="load-older" class="load-older-btn" type="button" hidden>
+        Load earlier messages
+      </button>
       <div id="thread" class="thread"></div>
       <button
         id="scroll-bottom"
@@ -608,6 +709,7 @@
         </span>
         <span id="stats-slots" class="stats-slots"></span>
       </div>
+      <div id="quick-phrases" class="quick-phrases" hidden></div>
       <div class="input-box">
         <!-- separate STOP: straddling the bottom-right corner of the
              input box, visible only while processing (plan 0004) -->
@@ -640,6 +742,12 @@
           </button>
           <!-- STOP + send close together (2px), a group that does not touch the others -->
           <button
+            id="btn-templates"
+            class="toolbar-chip template-btn"
+            type="button"
+            title="Prompt templates"
+          ></button>
+          <button
             id="btn-attach"
             class="toolbar-chip attach-btn"
             type="button"
@@ -671,6 +779,30 @@
     </div>
 
     </div>
+
+    <aside id="file-panel" class="file-panel" hidden>
+      <div class="file-panel-head">
+        <span id="file-panel-title" class="file-panel-title">Files</span>
+        <button id="file-panel-refresh" class="icon-btn" type="button" title="Refresh">
+          ⟳
+        </button>
+        <button id="file-panel-close" class="icon-btn" type="button" title="Close">✕</button>
+      </div>
+      <div id="file-panel-root" class="file-panel-root"></div>
+      <div class="file-panel-body">
+        <div id="file-tree" class="file-tree"></div>
+        <div id="file-preview" class="file-preview" hidden>
+          <div class="file-preview-head">
+            <button id="file-preview-back" class="icon-btn" type="button" title="Back">
+              ←
+            </button>
+            <span id="file-preview-name" class="file-preview-name"></span>
+          </div>
+          <div id="file-preview-body" class="file-preview-body"></div>
+        </div>
+      </div>
+    </aside>
+
     <script type="module" src="/main.ts"></script>
   </body>
 </html>

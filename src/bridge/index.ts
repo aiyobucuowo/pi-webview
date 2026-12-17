@@ -37,6 +37,8 @@ import { createMockIde } from "./mock-ide.ts";
 import { ConfigStore, readCompactionSettings, readThinkingSettings } from "./config.ts";
 import { PersistentSession } from "./persistent-session.ts";
 import { compactHistoryResponse } from "../ide/agent-stop.ts";
+import { readSessionHistoryWindow } from "./history.ts";
+import { listWorkspaceDirectory, readWorkspaceFile } from "./workspace-files.ts";
 import {
   listSessions,
   forkSession,
@@ -881,6 +883,51 @@ function main(): void {
           respond(req.id ?? "", {
             ok: false,
             error: `folder listing failed: ${err instanceof Error ? err.message : String(err)}`,
+          });
+        }
+        return;
+      }
+      if (req.type === "getHistoryWindow") {
+        void readSessionHistoryWindow(req.path, {
+          limit: req.limit,
+          before: req.before,
+        })
+          .then((data) => {
+            if (data) respond(req.id ?? "", { ok: true, data });
+            else respond(req.id ?? "", { ok: false, error: "history unavailable" });
+          })
+          .catch((err: unknown) => {
+            respond(req.id ?? "", {
+              ok: false,
+              error: `history read failed: ${err instanceof Error ? err.message : String(err)}`,
+            });
+          });
+        return;
+      }
+      if (req.type === "listWorkspaceDir") {
+        try {
+          respond(req.id ?? "", {
+            ok: true,
+            data: listWorkspaceDirectory(req.path, workspaceDir),
+          });
+        } catch (err) {
+          respond(req.id ?? "", {
+            ok: false,
+            error: `workspace listing failed: ${err instanceof Error ? err.message : String(err)}`,
+          });
+        }
+        return;
+      }
+      if (req.type === "readWorkspaceFile") {
+        try {
+          respond(req.id ?? "", {
+            ok: true,
+            data: readWorkspaceFile(req.path, workspaceDir),
+          });
+        } catch (err) {
+          respond(req.id ?? "", {
+            ok: false,
+            error: `workspace read failed: ${err instanceof Error ? err.message : String(err)}`,
           });
         }
         return;

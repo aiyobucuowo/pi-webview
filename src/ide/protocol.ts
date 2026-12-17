@@ -174,6 +174,15 @@ export type IdeRequest =
   | { type: "getStartupInfo"; id?: string }
   | { type: "listDir"; path: string; id?: string }
   | {
+      type: "getHistoryWindow";
+      path: string;
+      limit?: number;
+      before?: number;
+      id?: string;
+    }
+  | { type: "listWorkspaceDir"; path: string; id?: string }
+  | { type: "readWorkspaceFile"; path: string; id?: string }
+  | {
       type: "setWorkspace";
       path: string;
       action: "fork" | "new" | "resume" | "move";
@@ -449,8 +458,24 @@ export interface TrustResult {
   options?: TrustOption[];
 }
 
+/** User-defined prompt template (icon/title/description + prompt text). */
+export interface PromptTemplate {
+  id: string;
+  icon?: string;
+  title: string;
+  desc?: string;
+  command?: string;
+  prompt: string;
+  /** hide a builtin template without deleting the override */
+  hidden?: boolean;
+}
+
 export interface UserConfig {
   theme: ThemePreference;
+  /** quick phrases shown as pills above the composer */
+  quickPhrases?: string[];
+  /** prompt templates (cards / picker) */
+  promptTemplates?: PromptTemplate[];
   /** dark palette preset (default "warm") */
   palette?: PaletteId;
   /** UI font preference: preset id ("default" | "wenkai" | "system") or a raw CSS font-family stack */

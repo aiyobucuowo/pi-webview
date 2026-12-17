@@ -111,6 +111,8 @@ import {
 import { thinkingPaintDecision } from "./thinking-render.ts";
 import { openFolderBrowser } from "./folder-browser.ts";
 import { renderSessionSidebar } from "./session-sidebar.ts";
+import { initFilePanel, type FilePanelController } from "./file-panel.ts";
+import { initTemplates, type TemplatesController } from "./templates.ts";
 import {
   closeInlineDialog,
   configureInlineDialogs,
@@ -338,6 +340,8 @@ const els = {
   sidebarSearch: document.getElementById("sidebar-search") as HTMLInputElement,
   sidebarSessions: document.getElementById("sidebar-sessions") as HTMLDivElement,
   sidebarResizer: document.getElementById("sidebar-resizer") as HTMLDivElement,
+  loadOlder: document.getElementById("load-older") as HTMLButtonElement,
+  filesBtn: document.getElementById("btn-files") as HTMLButtonElement,
   sidebarWorkspace: document.getElementById("sidebar-workspace") as HTMLButtonElement,
   sidebarWorkspaceIcon: document.getElementById(
     "sidebar-workspace-icon",
@@ -2212,6 +2216,11 @@ function applyUiStrings(): void {
   els.sidebarSearch.placeholder = t("searchSessions");
   els.sidebarSearch.title = t("searchSessionsHint");
   els.sidebarNew.title = t("newSession");
+  els.loadOlder.textContent = t("loadOlderMessages");
+  els.filesBtn.innerHTML = folderIcon();
+  els.filesBtn.title = t("filePanelTitle");
+  filePanel?.refreshLabels();
+  templates?.refreshLabels();
   els.sidebarToggle.title = t("sessions");
   els.sessionSearch.title = t("searchSessionsHint");
   els.lang.title = t("language");
@@ -2466,6 +2475,7 @@ async function requestConfig(): Promise<void> {
     fontSizePref = normalizeFontSize(cfg.fontSize);
     applyAppearancePrefs();
     updateAppearanceControls();
+    templates?.setConfig(cfg.promptTemplates, cfg.quickPhrases);
     timeFormatPref = cfg.timeFormat === "12" ? "12" : "24";
     els.timeFormat.value = timeFormatPref;
     refreshMessageTimestamps();
@@ -2520,7 +2530,14 @@ function handleIdeResponse(res: IdeResponse): void {
     }
     // Only a config response carries appearance fields: other ide responses
     // (trust, sessions, workspace…) must not reset them to defaults.
-    if ("palette" in cfg || "fontSize" in cfg || "fontSans" in cfg || "fontMono" in cfg) {
+    if (
+      "palette" in cfg ||
+      "fontSize" in cfg ||
+      "fontSans" in cfg ||
+      "fontMono" in cfg ||
+      "quickPhrases" in cfg ||
+      "promptTemplates" in cfg
+    ) {
       if ("palette" in cfg) palettePref = normalizePalette(cfg.palette);
       if ("fontSans" in cfg) {
         fontSansPref =
@@ -2531,6 +2548,12 @@ function handleIdeResponse(res: IdeResponse): void {
           typeof cfg.fontMono === "string" && cfg.fontMono ? cfg.fontMono : undefined;
       }
       if ("fontSize" in cfg) fontSizePref = normalizeFontSize(cfg.fontSize);
+      if ("quickPhrases" in cfg || "promptTemplates" in cfg) {
+        templates?.setConfig(
+          "promptTemplates" in cfg ? cfg.promptTemplates : templates.getTemplates(),
+          "quickPhrases" in cfg ? cfg.quickPhrases : templates.getQuickPhrases(),
+        );
+      }
       applyAppearancePrefs();
       updateAppearanceControls();
     }
@@ -3298,6 +3321,10 @@ els.sidebarWorkspace.addEventListener("click", () => {
   void changeWorkspace();
 });
 
+els.loadOlder.addEventListener("click", () => {
+  void loadOlderHistory();
+});
+
 els.sidebarNew.addEventListener("click", () => {
   if (!!currentSessionPath && isNewSession(currentSession())) return;
   void startNewSession();
@@ -3425,7 +3452,9 @@ async function deleteSessionFlow(path: string): Promise<void> {
     // writing to the old file before it is unlinked.
     if (isCurrent) {
       els.thread.textContent = "";
-    renderedHistoryKey = null;
+    renderedWindowKey = null;
+    historyWindow = null;
+    updateLoadOlderButton();
       try {
         const response = await rpcRequest({ type: "new_session" });
         if (response.success) {
@@ -3479,7 +3508,9 @@ async function startNewSession(): Promise<void> {
     refreshSessionNotificationOverride();
     renderNativeQueues([], []);
     els.thread.textContent = "";
-    renderedHistoryKey = null;
+    renderedWindowKey = null;
+    historyWindow = null;
+    updateLoadOlderButton();
     sessionHasMessages = false;
     // refreshSessions → loadHistory renders the welcome banner (Context/
     // Skills/Extensions) while the new session chat is still empty.
@@ -4383,6 +4414,7 @@ function ensureWorkspaceGroupExpanded(): void {
 
 function populateSidebar(): void {
   ensureWorkspaceGroupExpanded();
+  filePanel?.syncWorkspace();
   els.sidebarWorkspaceIcon.innerHTML = folderIcon();
   els.sidebarWorkspaceLabel.textContent = workspacePath ?? workspaceLabel ?? "—";
   els.sidebarWorkspace.title = workspacePath
@@ -4688,55 +4720,93 @@ async function refreshSessionsOnce(
   return historyLoaded;
 }
 
-// Client-side history cache keyed by session path + file signature (mtime:size):
-// switching back to an already visited, unchanged session renders instantly and
-// skips the (expensive) get_messages/get_entries round trip.
-interface CachedHistory {
+// Windowed history: the bridge reads the session file through pi's SDK and
+// sends only the last `historyLimit` messages; older pages load on demand.
+interface HistoryWindowState {
+  path: string;
   signature: string;
   messages: unknown[];
-  entries: unknown;
+  entries: unknown[];
+  leafId: string | null;
+  total: number;
+  start: number;
 }
-const historyCache = new Map<string, CachedHistory>();
-const HISTORY_CACHE_LIMIT = 4;
-let renderedHistoryKey: string | null = null;
+let historyWindow: HistoryWindowState | null = null;
+let renderedWindowKey: string | null = null;
+let filePanel: FilePanelController | null = null;
+let templates: TemplatesController | null = null;
 
-function sessionHistorySignature(path: string | null): string | null {
-  if (!path) return null;
-  const info = sessions.find((s) => s.path === path);
-  if (!info) return null;
-  const mtime = info.mtime ?? info.lastActivity;
-  if (mtime == null) return null;
-  return `${mtime}:${info.sizeBytes ?? 0}`;
-}
-
-function historyCacheKey(path: string | null, signature: string | null): string | null {
-  return path && signature ? `${path}|${signature}` : null;
+function historyWindowKey(w: HistoryWindowState): string {
+  return `${w.path}|${w.signature}|${w.start}`;
 }
 
-function cacheHistory(
-  path: string | null,
-  signature: string | null,
-  messages: unknown[],
-  entries: unknown,
-): void {
-  if (!path || !signature) return;
-  historyCache.delete(path);
-  historyCache.set(path, { signature, messages, entries });
-  while (historyCache.size > HISTORY_CACHE_LIMIT) {
-    const oldest = historyCache.keys().next().value;
-    if (oldest === undefined) break;
-    historyCache.delete(oldest);
-  }
+async function fetchHistoryWindow(
+  path: string,
+  before = 0,
+): Promise<HistoryWindowState | null> {
+  const res = await ideRequest({
+    type: "getHistoryWindow",
+    path,
+    limit: historyLimit,
+    before,
+  });
+  if (!res?.ok || !res.data || typeof res.data !== "object") return null;
+  const data = res.data as {
+    messages?: unknown;
+    entries?: unknown;
+    leafId?: unknown;
+    total?: unknown;
+    start?: unknown;
+    signature?: unknown;
+  };
+  if (!Array.isArray(data.messages) || typeof data.signature !== "string") return null;
+  return {
+    path,
+    signature: data.signature,
+    messages: data.messages,
+    entries: Array.isArray(data.entries) ? data.entries : [],
+    leafId: typeof data.leafId === "string" ? data.leafId : null,
+    total: typeof data.total === "number" ? data.total : data.messages.length,
+    start: typeof data.start === "number" ? data.start : 0,
+  };
 }
 
-function renderCachedHistory(messages: unknown[], entries: unknown): void {
-  const history = withAgentStopEntries(messages, entries);
-  renderHistory(history.slice(-historyLimit), false);
-  seedMessageHistory(messages.slice(-historyLimit));
-  sessionHasMessages = messages.some((m) => {
+function updateLoadOlderButton(): void {
+  els.loadOlder.hidden = !historyWindow || historyWindow.start <= 0;
+}
+
+function renderWindowHistory(win: HistoryWindowState, running = false): void {
+  const history = withAgentStopEntries(win.messages, {
+    entries: win.entries,
+    leafId: win.leafId ?? "",
+  });
+  renderHistory(history, running);
+  seedMessageHistory(win.messages.slice(-historyLimit));
+  sessionHasMessages = win.messages.some((m) => {
     const role = (m as { role?: string }).role;
     return role === "user" || role === "assistant" || role === "custom";
   });
+  renderedWindowKey = historyWindowKey(win);
+  updateLoadOlderButton();
+}
+
+async function loadOlderHistory(): Promise<void> {
+  if (!historyWindow || historyWindow.start <= 0) return;
+  const before = historyWindow.total - historyWindow.start;
+  const older = await fetchHistoryWindow(historyWindow.path, before);
+  if (!older || !historyWindow) return;
+  if (older.signature !== historyWindow.signature) return;
+  const merged: HistoryWindowState = {
+    ...historyWindow,
+    start: older.start,
+    messages: [...older.messages, ...historyWindow.messages],
+  };
+  historyWindow = merged;
+  const scroller = els.messages;
+  const prevHeight = scroller.scrollHeight;
+  const prevTop = scroller.scrollTop;
+  renderWindowHistory(merged, false);
+  scroller.scrollTop = prevTop + (scroller.scrollHeight - prevHeight);
 }
 
 async function loadHistory(): Promise<boolean> {
@@ -4754,21 +4824,24 @@ async function loadHistory(): Promise<boolean> {
     );
   }
   let loaded = false;
-  const cacheSig = sessionHistorySignature(currentSessionPath);
-  const cacheKey = historyCacheKey(currentSessionPath, cacheSig);
-  const cachedEntry = currentSessionPath ? historyCache.get(currentSessionPath) : undefined;
-  const cacheHit = !!cachedEntry && !!cacheSig && cachedEntry.signature === cacheSig;
   try {
-    if (cacheHit && cachedEntry) {
-      // unchanged session file: reuse the cached history (no RPC round trip)
-      if (cacheKey && renderedHistoryKey !== cacheKey) {
-        renderCachedHistory(cachedEntry.messages, cachedEntry.entries);
-        renderedHistoryKey = cacheKey;
+    if (currentSessionPath) {
+      const win = await fetchHistoryWindow(currentSessionPath);
+      if (!isCurrentSession(epoch)) return false;
+      if (win) {
+        historyWindow = win;
+        historyLoadFailed = false;
+        loadingHadInteractiveRequest = false;
+        interactiveHistoryRetryAvailable = false;
+        if (renderedWindowKey !== historyWindowKey(win)) renderWindowHistory(win);
+        else updateLoadOlderButton();
+        loaded = true;
+        throw { __windowHit: true };
       }
-      historyLoadFailed = false;
-      loaded = true;
-      throw { __cacheHit: true };
     }
+    // new/unsaved session (or bridge history unavailable): pi RPC fallback
+    historyWindow = null;
+    updateLoadOlderButton();
     const metadata = rpcRequest(rpc.getEntries(), undefined, SESSION_HISTORY_TIMEOUT_MS);
     // On reattach, make get_messages the last awaited frame. Its live snapshot
     // must be painted synchronously before the next WebSocket message task.
@@ -4825,17 +4898,11 @@ async function loadHistory(): Promise<boolean> {
       const role = (m as { role?: string }).role;
       return role === "user" || role === "assistant" || role === "custom";
     });
-    cacheHistory(
-      currentSessionPath,
-      cacheSig,
-      messages,
-      entries.success ? entries.data : undefined,
-    );
-    renderedHistoryKey = cacheKey;
+    renderedWindowKey = null;
     loaded = true;
   } catch (error) {
-    if (typeof error === "object" && error !== null && "__cacheHit" in error) {
-      // cached history already rendered above
+    if (typeof error === "object" && error !== null && "__windowHit" in error) {
+      // windowed history already rendered above
     } else {
     if (startupRpcBlocked || !isCurrentSession(epoch)) return false;
     sessionHasMessages = false;
@@ -5143,7 +5210,9 @@ async function changeWorkspace(): Promise<void> {
     if (choice === "move") void persistBrowserSessionUrl();
     else refreshSessionNotificationOverride();
     els.thread.textContent = "";
-    renderedHistoryKey = null;
+    renderedWindowKey = null;
+    historyWindow = null;
+    updateLoadOlderButton();
     sessionHasMessages = false;
     historyLoaded = await refreshSessions(choice === "move");
   } finally {
@@ -5226,15 +5295,13 @@ async function performSwitchSession(path: string): Promise<boolean> {
     }
     const savedModel = info?.model;
 
-    // instant switch: if this session's history is cached and its file has not
-    // changed, paint it right away while the RPC switch runs in the background
-    const earlySig = sessionHistorySignature(path);
-    const earlyCached = historyCache.get(path);
-    const earlyKey = historyCacheKey(path, earlySig);
-    if (earlyCached && earlySig && earlyCached.signature === earlySig) {
-      if (earlyKey && renderedHistoryKey !== earlyKey) {
-        renderCachedHistory(earlyCached.messages, earlyCached.entries);
-        renderedHistoryKey = earlyKey;
+    // instant switch: paint the target session from disk (bridge SDK read,
+    // cached by file signature) before the RPC switch completes
+    const early = await fetchHistoryWindow(path);
+    if (early) {
+      historyWindow = early;
+      if (renderedWindowKey !== historyWindowKey(early)) {
+        renderWindowHistory(early);
         updateDocumentTitle();
       }
       if (sessionLoading) endSessionLoading();
@@ -11035,6 +11102,11 @@ async function sendOrStop(): Promise<void> {
     if (els.settingsModal.hidden) openSettings();
     return;
   }
+  const expandedTemplate = templates?.expandCommand(els.input.value);
+  if (expandedTemplate !== null && expandedTemplate !== undefined) {
+    els.input.value = expandedTemplate;
+    autogrowInput();
+  }
   // Built-in pi TUI commands: the ones with a native UI action repeat that
   // action (same code path as the GUI button); the terminal-only ones get
   // the informative line above and are never sent to pi.
@@ -12449,6 +12521,21 @@ function resetInputHeight(): void {
   els.input.style.height = "";
 }
 
+function insertComposerText(text: string): void {
+  const input = els.input;
+  const start = input.selectionStart ?? input.value.length;
+  const end = input.selectionEnd ?? input.value.length;
+  const before = input.value.slice(0, start);
+  const after = input.value.slice(end);
+  const needsBreak = before.length > 0 && !/\n\s*$/.test(before);
+  const insertion = (needsBreak ? "\n" : "") + text;
+  input.value = before + insertion + after;
+  const pos = (before + insertion).length;
+  input.focus();
+  input.setSelectionRange(pos, pos);
+  autogrowInput();
+}
+
 // palette command: Ctrl+K (or Meta+K on macOS)
 document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
@@ -12579,6 +12666,18 @@ initSidebarState();
 initSidebarWidth();
 initSidebarResizer();
 loadExpandedGroups();
+filePanel = initFilePanel({
+  request: (req) => ideRequest(req),
+  getWorkspace: () => workspacePath,
+  t,
+  renderMarkdown,
+});
+templates = initTemplates({
+  t,
+  fillInput: insertComposerText,
+  sendInput: () => els.send.click(),
+  persist: persistWebviewConfig,
+});
 configureInlineDialogs({
   addMsg,
   enhanceCodeBlocks,

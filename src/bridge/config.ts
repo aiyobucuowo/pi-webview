@@ -10,6 +10,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type {
   CompactionSettings,
   PaletteId,
+  PromptTemplate,
   ThinkingSettings,
   TimeFormat,
   UserConfig,
@@ -22,6 +23,8 @@ import { getTrust } from "./trust.ts";
 
 export const DEFAULT_CONFIG: UserConfig = {
   theme: "dark",
+  quickPhrases: ["继续", "总结一下", "写个测试"],
+  promptTemplates: [],
   palette: "warm",
   fontSize: 14,
   historyLimit: 120,
@@ -90,6 +93,35 @@ function normalizeTimeFormat(value: unknown): TimeFormat {
   return value === "12" ? "12" : "24";
 }
 
+function normalizeQuickPhrases(value: unknown): string[] {
+  if (!Array.isArray(value)) return [...(DEFAULT_CONFIG.quickPhrases ?? [])];
+  return value
+    .filter((entry): entry is string => typeof entry === "string")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+
+function normalizePromptTemplates(value: unknown): PromptTemplate[] {
+  if (!Array.isArray(value)) return [];
+  const out: PromptTemplate[] = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object") continue;
+    const raw = entry as Partial<PromptTemplate>;
+    if (typeof raw.id !== "string" || typeof raw.prompt !== "string") continue;
+    if (typeof raw.title !== "string") continue;
+    out.push({
+      id: raw.id,
+      title: raw.title,
+      prompt: raw.prompt,
+      ...(typeof raw.icon === "string" ? { icon: raw.icon } : {}),
+      ...(typeof raw.desc === "string" ? { desc: raw.desc } : {}),
+      ...(typeof raw.command === "string" ? { command: raw.command } : {}),
+      ...(raw.hidden === true ? { hidden: true } : {}),
+    });
+  }
+  return out;
+}
+
 function normalizeFontSize(value: unknown): number {
   const n = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(n)) return 14;
@@ -147,6 +179,8 @@ export class ConfigStore {
         ...parsed,
         palette: normalizePalette(parsed.palette),
         fontSize: normalizeFontSize(parsed.fontSize),
+        quickPhrases: normalizeQuickPhrases(parsed.quickPhrases),
+        promptTemplates: normalizePromptTemplates(parsed.promptTemplates),
         timeFormat: normalizeTimeFormat(parsed.timeFormat),
         speechToText: normalizeSpeechToTextConfig(parsed.speechToText),
       };

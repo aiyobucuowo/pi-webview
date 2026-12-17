@@ -15,9 +15,20 @@ This fork is trimmed down to the browser use case and restyled:
   (Latin/code); pick presets or a custom CSS `font-family` stack in Settings.
 - **Persistent left session sidebar**: sessions grouped by workspace, search,
   new/rename/delete, quick switching; collapsible, persisted in localStorage.
+- **Windowed history**: session history is read from disk through pi's SDK
+  (`SessionManager.buildSessionContext`) by the bridge, cached by file
+  signature and sent as a window of the last N messages; "Load earlier
+  messages" pages backwards. Switching to a big session takes ~0.3-0.8s
+  instead of several seconds.
+- **Right-hand file panel**: lazy workspace tree, quick read-only preview for
+  text, Markdown and images (toggle with the folder button in the header).
+- **Prompt templates & quick phrases**: built-in + editable templates
+  (icon/title/description/optional `/command`/prompt) with a picker in the
+  composer, `/command args` expansion, and configurable quick phrase pills
+  above the input. Stored in `config.json`.
 - **Split frontend**: `main.ts` helpers extracted into `format.ts`,
   `collapse-footer-ui.ts`, `inline-dialogs.ts`, `appearance.ts`,
-  `session-sidebar.ts`.
+  `session-sidebar.ts`, `file-panel.ts`, `templates.ts`.
 
 ## Run
 
