@@ -331,7 +331,7 @@ test("the folder picker stays outside IDE hosts and bridge validation precedes s
     web,
     /if \(!runtime\.isVsCode && !runtime\.isIDE\) \{[\s\S]*?void changeWorkspace\(\)/,
   );
-  assert.match(web, /await openFolderBrowser\(workspacePath, listDirs\)/);
+  assert.match(web, /await openFolderBrowser\(startDir, listDirs\)/);
   const bridge = readFileSync("src/bridge/index.ts", "utf8");
   const change = bridge.slice(bridge.indexOf('if (req.type === "setWorkspace")'));
   const validation = change.indexOf(

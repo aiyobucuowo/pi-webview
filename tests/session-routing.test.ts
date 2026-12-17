@@ -48,8 +48,8 @@ test("the empty-session shortcut uses the same test as the folder button", () =>
   const emptiness = /!sessionHasMessages && isNewSession\(currentSession\(\)\)/g;
   assert.equal(
     (web.match(emptiness) ?? []).length,
-    2,
-    "pickSession and changeWorkspace must agree on what an empty session is",
+    1,
+    "pickSession uses the empty-session test (folder opening no longer switches workspace)",
   );
   const pick = /async function pickSession\(path: string\)[\s\S]*?\n}/.exec(web)?.[0];
   assert.ok(pick, "pickSession not found");
@@ -130,36 +130,23 @@ test("a failed or cancelled switch is not treated as a loaded session", () => {
   assert.match(web, /reportSessionSwitchFailure\(error\)/);
 });
 
-test("the folder-change dialog moves a session into the new workspace", () => {
+test("opening a folder adds it to the whitelist without switching the workspace", () => {
   const web = readFileSync("src/web/main.ts", "utf8");
   const bridge = readFileSync("src/bridge/index.ts", "utf8");
-  const italian = JSON.parse(readFileSync("src/web/locale/it.json", "utf8"));
-  const english = JSON.parse(readFileSync("src/web/locale/en.json", "utf8"));
 
-  // the dialog offers the move action next to fork/new
-  assert.match(web, /t\("moveSessionHere"\)/);
-  assert.match(web, /done\("move"\)/);
-  // moving sends the current session and resumes the moved copy
-  assert.match(web, /action: choice/);
-  assert.match(web, /choice !== "new" && currentSessionPath/);
   const change = /async function changeWorkspace\(\)[\s\S]*?\n}/.exec(web)?.[0];
   assert.ok(change);
-  assert.match(
-    change,
-    /ideRequest\([\s\S]*?"setWorkspace"[\s\S]*?SESSION_SWITCH_TIMEOUT_MS/,
-  );
-  assert.match(change, /appendSystemBox\(\s*"error",\s*\[t\("workspaceChangeFailed"\)/);
-  // Only a fork still needs switch_session: move already started pi on the copy.
-  assert.match(
-    change,
-    /choice === "fork" && nextPath\) \{\s*historyLoaded = await performSwitchSession/,
-  );
-  assert.match(change, /await refreshSessions\(choice === "move"\)/);
-  assert.ok(italian.ui.workspaceChangeTimeout && english.ui.workspaceChangeTimeout);
-  // the bridge stops pi first, then moves the file and starts on the copy
+  assert.match(change, /await openFolderBrowser\(startDir, listDirs\)/);
+  assert.match(change, /addOpenWorkspace\(target\)/);
+  assert.match(change, /await refreshSessionList\(\)/);
+  assert.doesNotMatch(change, /setWorkspace/);
+  assert.doesNotMatch(web, /askWorkspaceAction\(/);
+  // per-workspace new session: activate via switchToEmptyWorkspace or new_session
+  const newInWs = /async function newSessionInWorkspace\(folder: string\)[\s\S]*?\n}/.exec(web)?.[0];
+  assert.ok(newInWs);
+  assert.match(newInWs, /switchToEmptyWorkspace\(folder\)/);
+  assert.match(newInWs, /await startNewSession\(\)/);
+  // backend still supports moving/forking sessions into a workspace via setWorkspace
   assert.match(bridge, /req\.action === "move"/);
   assert.match(bridge, /moveSession\(req\.sessionPath, targetPath\)/);
-  assert.match(bridge, /workspace move requires a session path/);
-  assert.equal(italian.ui.moveSessionHere, "Sposta la sessione nella nuova cartella");
-  assert.equal(english.ui.moveSessionHere, "Move the session into the new folder");
 });
