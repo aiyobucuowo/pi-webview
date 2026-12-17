@@ -144,9 +144,23 @@ export function initChildSessionViewer(
   }
 
   function childTitle(child: ChildSessionInfo): string {
+    if (child.task) return child.task;
     if (child.name) return child.name;
     if (child.id) return `${deps.t("childSessionUntitled")} ${child.id.slice(0, 8)}`;
     return shortPath(child.path);
+  }
+
+  function statusLabel(child: ChildSessionInfo): string {
+    switch (child.status) {
+      case "completed":
+        return `✓ ${deps.t("childStatusCompleted")}`;
+      case "error":
+        return `✗ ${deps.t("childStatusError")}`;
+      case "paused":
+        return `■ ${deps.t("childStatusPaused")}`;
+      default:
+        return `● ${deps.t("childStatusRunning")}`;
+    }
   }
 
   function buildToolCard(
@@ -365,17 +379,23 @@ export function initChildSessionViewer(
     }
     const myToken = ++token;
     currentChild = child;
-    if (titleEl) titleEl.textContent = childTitle(child);
+    if (titleEl) {
+      titleEl.textContent = childTitle(child);
+      titleEl.title = child.path;
+    }
     if (metaEl) {
       metaEl.textContent = "";
       const badge = document.createElement("span");
       badge.className = "child-session-badge";
       badge.textContent = deps.t("childSessionReadOnly");
+      const statusEl = document.createElement("span");
+      statusEl.className = `child-session-status ${child.status ?? "running"}`;
+      statusEl.textContent = statusLabel(child);
       const pathEl = document.createElement("span");
       pathEl.className = "child-session-path";
       pathEl.textContent = [child.cwd, child.id?.slice(0, 8)].filter(Boolean).join(" · ");
       pathEl.title = child.path;
-      metaEl.append(badge, pathEl);
+      metaEl.append(badge, statusEl, pathEl);
     }
     loading = true;
     renderMessages();

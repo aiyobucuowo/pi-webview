@@ -1,9 +1,11 @@
 // Discovers child sessions generically from pi's session header field
 // `parentSession` (used by pi-subagents and any plugin creating standard pi
 // child sessions through SessionManager.create(..., { parentSession })).
-// No plugin-specific paths or tool names are involved.
+// No plugin-specific paths or tool names are involved for discovery; the
+// optional summary (status/task/stats) is derived from the standard session
+// messages so the UI can present children in a TUI-like compact list.
 
-import { closeSync, openSync, readSync, readdirSync, statSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import type { ChildSessionInfo } from "../ide/protocol.ts";
 import { samePath } from "../ide/paths.ts";
@@ -106,6 +108,174 @@ function cwdFromSessionPath(path: string, dir: string): string | undefined {
   return decodeProjectFolder(projectFolder) ?? undefined;
 }
 
+function contentText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  const parts: string[] = [];
+  for (const block of content) {
+    if (!block || typeof block !== "object") continue;
+    const b = block as { type?: unknown; text?: unknown };
+    if (b.type === "text" && typeof b.text === "string") parts.push(b.text);
+  }
+  return parts.join("\n");
+}
+
+function firstLine(text: string, max = 160): string {
+  const line =
+    text
+      .replace(/\r/g, "")
+      .split("\n")
+      .map((part) => part.trim())
+      .find(Boolean) ?? "";
+  return line.length > max ? `${line.slice(0, max)}…` : line;
+}
+
+function taskLine(text: string): string {
+  const line = firstLine(text);
+  return line.replace(/^Task:\s*/i, "");
+}
+
+function num(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+interface ChildSummary {
+  signature: string;
+  status: ChildSessionInfo["status"];
+  task?: string;
+  preview?: string;
+  model?: string;
+  thinking?: string;
+  turns?: number;
+  toolCount?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  durationMs?: number;
+}
+
+const summaryCache = new Map<string, ChildSummary>();
+const SUMMARY_CACHE_LIMIT = 120;
+
+function readChildSummary(path: string, header: SessionHeader): ChildSummary | null {
+  let st;
+  try {
+    st = statSync(path);
+    if (!st.isFile()) return null;
+  } catch {
+    return null;
+  }
+  const signature = `${st.mtimeMs}:${st.size}`;
+  const cached = summaryCache.get(path);
+  if (cached && cached.signature === signature) {
+    summaryCache.delete(path);
+    summaryCache.set(path, cached);
+    return cached;
+  }
+  let raw: string;
+  try {
+    raw = readFileSync(path, "utf8");
+  } catch {
+    return null;
+  }
+  let taskText = "";
+  let lastAssistant:
+    | {
+        stopReason?: unknown;
+        text?: string;
+        model?: unknown;
+        thinking?: unknown;
+      }
+    | null = null;
+  let lastRole = "";
+  let turns = 0;
+  let toolCount = 0;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let lastTs: number | undefined;
+  for (const line of raw.split("\n")) {
+    if (!line || line.indexOf('"message"') === -1) continue;
+    let entry: Record<string, unknown>;
+    try {
+      entry = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (entry.type !== "message") continue;
+    const msg = (entry.message ?? {}) as Record<string, unknown>;
+    const role = typeof msg.role === "string" ? msg.role : "";
+    if (!role || role === "system") continue;
+    const ts = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : NaN;
+    if (Number.isFinite(ts)) lastTs = ts;
+    if (role === "user") {
+      lastRole = "user";
+      if (!taskText) taskText = contentText(msg.content);
+    } else if (role === "assistant") {
+      lastRole = "assistant";
+      turns += 1;
+      const usage = (msg.usage ?? {}) as Record<string, unknown>;
+      inputTokens += num(usage.input);
+      outputTokens += num(usage.output);
+      const blocks = Array.isArray(msg.content)
+        ? (msg.content as Array<Record<string, unknown>>)
+        : [];
+      const textParts: string[] = [];
+      for (const block of blocks) {
+        if (!block || typeof block !== "object") continue;
+        if (block.type === "text" && typeof block.text === "string") {
+          textParts.push(block.text);
+        } else if (block.type === "toolCall") {
+          toolCount += 1;
+        }
+      }
+      lastAssistant = {
+        stopReason: msg.stopReason,
+        text: textParts.join("\n"),
+        model: msg.model,
+        thinking: msg.thinkingLevel,
+      };
+    } else if (role === "toolResult") {
+      lastRole = "toolResult";
+    }
+  }
+  let status: ChildSessionInfo["status"] = "running";
+  if (lastRole === "assistant" && lastAssistant) {
+    const stop = typeof lastAssistant.stopReason === "string" ? lastAssistant.stopReason : "";
+    if (stop === "stop") status = "completed";
+    else if (stop === "error") status = "error";
+    else if (stop === "aborted" || stop === "interrupted") status = "paused";
+  }
+  const headerTs =
+    typeof header.timestamp === "string" ? Date.parse(header.timestamp) : NaN;
+  const durationMs =
+    Number.isFinite(headerTs) && lastTs !== undefined && lastTs >= headerTs
+      ? lastTs - headerTs
+      : undefined;
+  const summary: ChildSummary = {
+    signature,
+    status,
+    ...(taskText ? { task: taskLine(taskText) } : {}),
+    ...(lastAssistant?.text ? { preview: firstLine(lastAssistant.text) } : {}),
+    ...(typeof lastAssistant?.model === "string"
+      ? { model: lastAssistant.model }
+      : {}),
+    ...(typeof lastAssistant?.thinking === "string"
+      ? { thinking: lastAssistant.thinking }
+      : {}),
+    ...(turns > 0 ? { turns } : {}),
+    ...(toolCount > 0 ? { toolCount } : {}),
+    ...(inputTokens > 0 ? { inputTokens } : {}),
+    ...(outputTokens > 0 ? { outputTokens } : {}),
+    ...(durationMs !== undefined ? { durationMs } : {}),
+  };
+  summaryCache.set(path, summary);
+  while (summaryCache.size > SUMMARY_CACHE_LIMIT) {
+    const oldest = summaryCache.keys().next().value;
+    if (oldest === undefined) break;
+    summaryCache.delete(oldest);
+  }
+  return summary;
+}
+
 export function listChildSessions(
   parentPath: string,
   dir: string = defaultSessionDir(),
@@ -151,6 +321,7 @@ export function listChildSessions(
     } catch {
       info = null;
     }
+    const summary = readChildSummary(path, header);
     const cwd =
       info?.cwd ??
       (typeof header.cwd === "string" ? header.cwd : undefined) ??
@@ -166,6 +337,24 @@ export function listChildSessions(
             updated: info.lastActivity ?? info.mtime,
             messageCount: info.messageCount,
           }
+        : {}),
+      ...(summary
+        ? {
+            status: summary.status,
+            ...(summary.task ? { task: summary.task } : {}),
+            ...(summary.preview ? { preview: summary.preview } : {}),
+            ...(summary.thinking ? { thinking: summary.thinking } : {}),
+            ...(summary.turns ? { turns: summary.turns } : {}),
+            ...(summary.toolCount ? { toolCount: summary.toolCount } : {}),
+            ...(summary.inputTokens ? { inputTokens: summary.inputTokens } : {}),
+            ...(summary.outputTokens ? { outputTokens: summary.outputTokens } : {}),
+            ...(summary.durationMs !== undefined
+              ? { durationMs: summary.durationMs }
+              : {}),
+          }
+        : {}),
+      ...(summary?.model || info?.model?.id
+        ? { model: summary?.model || info?.model?.id }
         : {}),
     });
   }

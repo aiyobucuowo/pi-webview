@@ -5165,6 +5165,39 @@ let childSessionsSeq = 0;
 let childSessionsTimer: number | null = null;
 let childSessionViewer: ChildSessionViewerController | null = null;
 
+function formatChildTokenCount(value?: number): string {
+  if (!value) return "0";
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+  if (value >= 1000) return `${(value / 1000).toFixed(1)}k`;
+  return String(value);
+}
+
+function formatChildDuration(ms?: number): string {
+  if (ms === undefined || !Number.isFinite(ms) || ms < 0) return "";
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  const minutes = Math.floor(ms / 60_000);
+  const seconds = Math.round((ms % 60_000) / 1000);
+  return `${minutes}m ${seconds}s`;
+}
+
+function childStatusMeta(status: ChildSessionInfo["status"]): {
+  glyph: string;
+  label: string;
+  className: string;
+} {
+  switch (status) {
+    case "completed":
+      return { glyph: "✓", label: t("childStatusCompleted"), className: "completed" };
+    case "error":
+      return { glyph: "✗", label: t("childStatusError"), className: "error" };
+    case "paused":
+      return { glyph: "■", label: t("childStatusPaused"), className: "paused" };
+    default:
+      return { glyph: "●", label: t("childStatusRunning"), className: "running" };
+  }
+}
+
 function renderChildSessionsBar(): void {
   const bar = document.getElementById("child-sessions-bar") as HTMLDivElement | null;
   if (!bar) return;
@@ -5173,38 +5206,94 @@ function renderChildSessionsBar(): void {
   bar.hidden = list.length === 0;
   bar.textContent = "";
   if (list.length === 0) return;
-  const label = document.createElement("span");
+  const label = document.createElement("div");
   label.className = "child-sessions-label";
   label.textContent = `${t("childSessions")} (${list.length})`;
   label.title = t("childSessionsHint");
   bar.appendChild(label);
-  for (const child of list) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "child-session-chip";
-    btn.title = child.path;
-    const name = document.createElement("span");
-    name.className = "child-session-chip-name";
-    name.textContent =
-      child.name ||
-      (child.id ? `${t("childSessionUntitled")} ${child.id.slice(0, 8)}` : child.path.split(/[\\/]/).pop() || "child");
-    const meta = document.createElement("span");
-    meta.className = "child-session-chip-meta";
-    meta.textContent = [
-      child.cwd ? child.cwd.split(/[\\/]/).filter(Boolean).pop() ?? "" : "",
-      typeof child.messageCount === "number" && child.messageCount > 0
-        ? `(${child.messageCount})`
-        : "",
-    ]
-      .filter(Boolean)
-      .join(" ");
-    btn.append(name);
-    if (meta.textContent) btn.appendChild(meta);
-    btn.addEventListener("click", () => childSessionViewer?.open(child));
-    bar.appendChild(btn);
-  }
-}
+  const rows = document.createElement("div");
+  rows.className = "child-sessions-rows";
+  bar.appendChild(rows);
+  list.forEach((child, index) => {
+    const isLast = index === list.length - 1;
+    const status = childStatusMeta(child.status);
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = `child-session-row ${status.className}`;
+    row.title = `${t("childSessionOpen")} — ${child.path}`;
+    row.dataset.status = status.className;
 
+    const line1 = document.createElement("span");
+    line1.className = "child-session-line";
+    const branch = document.createElement("span");
+    branch.className = "child-session-branch";
+    branch.textContent = isLast ? "└─" : "├─";
+    const glyph = document.createElement("span");
+    glyph.className = "child-session-glyph";
+    glyph.textContent = status.glyph;
+    glyph.title = status.label;
+    const task = document.createElement("span");
+    task.className = "child-session-task";
+    const taskLabel =
+      child.task ||
+      child.name ||
+      (child.id
+        ? `${t("childSessionUntitled")} ${child.id.slice(0, 8)}`
+        : child.path.split(/[\\/]/).pop() || "child");
+    task.textContent = taskLabel;
+    task.title = taskLabel;
+    line1.append(branch, glyph, task);
+    row.appendChild(line1);
+
+    const continuation = isLast ? "   " : "│  ";
+    const parts: string[] = [status.label];
+    if (child.inputTokens || child.outputTokens) {
+      parts.push(
+        `in:${formatChildTokenCount(child.inputTokens)} out:${formatChildTokenCount(child.outputTokens)}`,
+      );
+    }
+    if (typeof child.turns === "number" && child.turns > 0) {
+      parts.push(`↻ ${child.turns}`);
+    }
+    if (typeof child.toolCount === "number" && child.toolCount > 0) {
+      parts.push(`${child.toolCount} tool use${child.toolCount === 1 ? "" : "s"}`);
+    }
+    const dur = formatChildDuration(child.durationMs);
+    if (dur) parts.push(dur);
+    if (child.model) {
+      parts.push(
+        child.thinking ? `${child.model} · thinking ${child.thinking}` : child.model,
+      );
+    }
+    const line2 = document.createElement("span");
+    line2.className = "child-session-line child-session-detail-line";
+    const cont2 = document.createElement("span");
+    cont2.className = "child-session-branch";
+    cont2.textContent = continuation;
+    const detail = document.createElement("span");
+    detail.className = "child-session-detail";
+    detail.textContent = `└  ${parts.join(" · ")}`;
+    line2.append(cont2, detail);
+    row.appendChild(line2);
+
+    if (child.preview) {
+      const line3 = document.createElement("span");
+      line3.className = "child-session-line child-session-preview-line";
+      const cont3 = document.createElement("span");
+      cont3.className = "child-session-branch";
+      cont3.textContent = continuation;
+      const preview = document.createElement("span");
+      preview.className = "child-session-preview";
+      preview.textContent = child.preview;
+      preview.title = child.preview;
+      line3.append(cont3, preview);
+      row.appendChild(line3);
+    }
+
+    row.addEventListener("click", () => childSessionViewer?.open(child));
+    rows.appendChild(row);
+  });
+}
 function scheduleChildSessionsRefresh(delay = 400): void {
   if (childSessionsTimer !== null) return;
   childSessionsTimer = window.setTimeout(() => {

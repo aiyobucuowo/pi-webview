@@ -376,6 +376,16 @@ export interface ChildSessionInfo {
   createdAt?: string;
   updated?: number;
   messageCount?: number;
+  status?: "running" | "completed" | "error" | "paused";
+  task?: string;
+  preview?: string;
+  model?: string;
+  thinking?: string;
+  turns?: number;
+  toolCount?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  durationMs?: number;
 }
 
 export interface SessionSearchMatch {

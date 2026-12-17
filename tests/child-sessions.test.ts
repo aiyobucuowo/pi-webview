@@ -41,7 +41,23 @@ test("listChildSessions discovers children generically through parentSession", (
           id: "m1",
           parentId: null,
           timestamp: "2026-12-17T09:05:01.000Z",
-          message: { role: "user", content: [{ type: "text", text: "hi" }] },
+          message: { role: "user", content: [{ type: "text", text: "Task: hi there" }] },
+        }),
+        JSON.stringify({
+          type: "message",
+          id: "m1b",
+          parentId: "m1",
+          timestamp: "2026-12-17T09:05:03.000Z",
+          message: {
+            role: "assistant",
+            stopReason: "stop",
+            model: "deepseek-v4.1-flash",
+            usage: { input: 100, output: 20 },
+            content: [
+              { type: "text", text: "hello back" },
+              { type: "toolCall", id: "tc1", name: "bash", arguments: {} },
+            ],
+          },
         }),
         JSON.stringify({
           type: "session_info",
@@ -85,7 +101,16 @@ test("listChildSessions discovers children generically through parentSession", (
     assert.equal(first.path, childPath);
     assert.equal(first.name, "scout child");
     assert.equal(first.cwd, "/tmp/proj");
-    assert.equal(first.messageCount, 1);
+    assert.equal(first.messageCount, 2);
+    assert.equal(first.status, "completed");
+    assert.equal(first.task, "hi there");
+    assert.equal(first.preview, "hello back");
+    assert.equal(first.model, "deepseek-v4.1-flash");
+    assert.equal(first.turns, 1);
+    assert.equal(first.toolCount, 1);
+    assert.equal(first.inputTokens, 100);
+    assert.equal(first.outputTokens, 20);
+    assert.equal(first.durationMs, 3000);
     assert.equal(children[1]?.name, undefined);
   } finally {
     rmSync(root, { recursive: true, force: true });
