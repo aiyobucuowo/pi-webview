@@ -177,6 +177,47 @@ async function loadHistory(path: string): Promise<CachedHistory | null> {
   }
 }
 
+export interface SessionUserMessages {
+  signature: string;
+  total: number;
+  items: Array<{ index: number; text: string }>;
+}
+
+function userMessageText(message: unknown): string {
+  const content = (message as { content?: unknown })?.content;
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((block) => {
+        const value = block as { type?: unknown; text?: unknown };
+        return typeof value.text === "string" && value.type === "text" ? value.text : "";
+      })
+      .filter(Boolean)
+      .join(" ");
+  }
+  return "";
+}
+
+/** All user messages of the session (full history, not just the loaded window). */
+export async function readSessionUserMessages(
+  path: string,
+): Promise<SessionUserMessages | null> {
+  if (!path || !path.endsWith(".jsonl")) return null;
+  const history = await loadHistory(path);
+  if (!history) return null;
+  const items: Array<{ index: number; text: string }> = [];
+  history.messages.forEach((message, index) => {
+    if ((message as { role?: unknown })?.role !== "user") return;
+    const text = userMessageText(message).replace(/\s+/g, " ").trim().slice(0, 300);
+    items.push({ index, text });
+  });
+  return {
+    signature: history.signature,
+    total: history.messages.length,
+    items,
+  };
+}
+
 export async function readSessionHistoryWindow(
   path: string,
   opts: { limit?: number; before?: number } = {},

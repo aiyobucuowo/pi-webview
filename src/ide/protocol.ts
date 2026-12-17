@@ -201,6 +201,7 @@ export type IdeRequest =
       before?: number;
       id?: string;
     }
+  | { type: "getSessionUserMessages"; path: string; id?: string }
   | { type: "listWorkspaceDir"; path: string; id?: string }
   | { type: "readWorkspaceFile"; path: string; id?: string }
   | {

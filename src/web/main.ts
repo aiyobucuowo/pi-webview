@@ -114,7 +114,7 @@ import { renderSessionSidebar } from "./session-sidebar.ts";
 import { initFilePanel, type FilePanelController } from "./file-panel.ts";
 import { initTemplates, type TemplatesController } from "./templates.ts";
 import { initFileTabs, type FileTabsController } from "./file-tabs.ts";
-import { initUserRail } from "./user-rail.ts";
+import { initUserRail, type UserRailController } from "./user-rail.ts";
 import {
   closeInlineDialog,
   configureInlineDialogs,
@@ -4819,6 +4819,7 @@ async function refreshSessionsOnce(
     if (info) addSessionResumedStatus(info);
   }
   void fetchSlashCommands(); // extension commands for the palette (plan 0003)
+  void refreshUserMessageIndex();
   return historyLoaded;
 }
 
@@ -4838,6 +4839,7 @@ let renderedWindowKey: string | null = null;
 let filePanel: FilePanelController | null = null;
 let templates: TemplatesController | null = null;
 let fileTabs: FileTabsController | null = null;
+let userRail: UserRailController | null = null;
 
 function historyWindowKey(w: HistoryWindowState): string {
   return `${w.path}|${w.signature}|${w.start}`;
@@ -4846,11 +4848,12 @@ function historyWindowKey(w: HistoryWindowState): string {
 async function fetchHistoryWindow(
   path: string,
   before = 0,
+  limit = historyLimit,
 ): Promise<HistoryWindowState | null> {
   const res = await ideRequest({
     type: "getHistoryWindow",
     path,
-    limit: historyLimit,
+    limit,
     before,
   });
   if (!res?.ok || !res.data || typeof res.data !== "object") return null;
@@ -4878,12 +4881,17 @@ function updateLoadOlderButton(): void {
   els.loadOlder.hidden = !historyWindow || historyWindow.start <= 0;
 }
 
-function renderWindowHistory(win: HistoryWindowState, running = false): void {
+function renderWindowHistory(
+  win: HistoryWindowState,
+  running = false,
+  keepScroll = false,
+): void {
+  if (keepScroll) cancelPendingFollow();
   const history = withAgentStopEntries(win.messages, {
     entries: win.entries,
     leafId: win.leafId ?? "",
   });
-  renderHistory(history, running);
+  renderHistory(history, running, keepScroll);
   seedMessageHistory(win.messages.slice(-historyLimit));
   sessionHasMessages = win.messages.some((m) => {
     const role = (m as { role?: string }).role;
@@ -4891,6 +4899,154 @@ function renderWindowHistory(win: HistoryWindowState, running = false): void {
   });
   renderedWindowKey = historyWindowKey(win);
   updateLoadOlderButton();
+}
+
+// Full-session user message index (from the bridge) for the right-side rail.
+interface UserMessageIndexState {
+  path: string;
+  signature: string;
+  total: number;
+  items: Array<{ index: number; text: string }>;
+}
+let userMessageIndex: UserMessageIndexState | null = null;
+let userIndexRefreshTimer: number | null = null;
+
+function domUserText(el: HTMLElement): string {
+  const bubble = el.querySelector<HTMLElement>(".bubble.user");
+  return (bubble?.textContent ?? el.textContent ?? "").replace(/\s+/g, " ").trim();
+}
+
+function isUserRailDomFallback(): boolean {
+  return !(
+    currentSessionPath &&
+    historyWindow &&
+    historyWindow.path === currentSessionPath &&
+    userMessageIndex &&
+    userMessageIndex.path === currentSessionPath
+  );
+}
+
+function currentUserRailState(): {
+  items: Array<{ index: number; text: string }>;
+  total: number;
+} {
+  if (!isUserRailDomFallback() && userMessageIndex) {
+    return { items: userMessageIndex.items, total: Math.max(1, userMessageIndex.total) };
+  }
+  const domEls = Array.from(els.thread.querySelectorAll<HTMLElement>(".msg.user"));
+  return {
+    items: domEls.map((el, index) => ({ index, text: domUserText(el) })),
+    total: Math.max(1, domEls.length),
+  };
+}
+
+async function refreshUserMessageIndex(): Promise<void> {
+  const path = currentSessionPath;
+  if (!path) {
+    userMessageIndex = null;
+    userRail?.refresh();
+    return;
+  }
+  const res = await ideRequest({ type: "getSessionUserMessages", path });
+  if (currentSessionPath !== path) return;
+  if (res?.ok && res.data && typeof res.data === "object") {
+    const data = res.data as {
+      signature?: unknown;
+      total?: unknown;
+      items?: unknown;
+    };
+    const items = Array.isArray(data.items)
+      ? (data.items as Array<{ index?: unknown; text?: unknown }>)
+          .filter((it) => typeof it?.index === "number")
+          .map((it) => ({
+            index: it.index as number,
+            text: typeof it.text === "string" ? it.text : "",
+          }))
+      : [];
+    userMessageIndex = {
+      path,
+      signature: typeof data.signature === "string" ? data.signature : "",
+      total: typeof data.total === "number" ? data.total : items.length,
+      items,
+    };
+  } else {
+    userMessageIndex = null;
+  }
+  userRail?.refresh();
+}
+
+function scheduleUserIndexRefresh(): void {
+  if (userIndexRefreshTimer !== null) clearTimeout(userIndexRefreshTimer);
+  userIndexRefreshTimer = window.setTimeout(() => {
+    userIndexRefreshTimer = null;
+    void refreshUserMessageIndex();
+  }, 400);
+}
+
+function scrollToUserMessage(el: HTMLElement): void {
+  const messagesRect = els.messages.getBoundingClientRect();
+  const msgRect = el.getBoundingClientRect();
+  const target = els.messages.scrollTop + (msgRect.top - messagesRect.top) - 16;
+  cancelPendingFollow();
+  autoFollowSuppressedUntil = performance.now() + 1200;
+  els.messages.scrollTo({ top: Math.max(0, target), behavior: "smooth" });
+  el.classList.remove("user-rail-flash");
+  void el.offsetWidth;
+  el.classList.add("user-rail-flash");
+  window.setTimeout(() => el.classList.remove("user-rail-flash"), 1200);
+}
+
+async function handleUserRailJump(index: number, domFallback: boolean): Promise<void> {
+  if (domFallback) {
+    const domEls = Array.from(els.thread.querySelectorAll<HTMLElement>(".msg.user"));
+    const target = domEls[index];
+    if (target) scrollToUserMessage(target);
+    return;
+  }
+  const path = currentSessionPath;
+  if (!path) return;
+  let guard = 0;
+  while (
+    historyWindow &&
+    historyWindow.path === path &&
+    index < historyWindow.start &&
+    guard++ < 30
+  ) {
+    const before = historyWindow.total - historyWindow.start;
+    const needed = historyWindow.start - index;
+    const limit = Math.min(1000, Math.max(historyLimit, needed + 20));
+    const older = await fetchHistoryWindow(path, before, limit);
+    if (!older || !historyWindow || historyWindow.path !== path) return;
+    if (older.signature !== historyWindow.signature) return;
+    const scroller = els.messages;
+    const prevHeight = scroller.scrollHeight;
+    const prevTop = scroller.scrollTop;
+    const merged: HistoryWindowState = {
+      ...historyWindow,
+      start: older.start,
+      messages: [...older.messages, ...historyWindow.messages],
+    };
+    historyWindow = merged;
+    renderWindowHistory(merged, false, true);
+    scroller.scrollTop = prevTop + (scroller.scrollHeight - prevHeight);
+    updateLoadOlderButton();
+    if (older.start === 0) break;
+  }
+  const win = historyWindow;
+  if (!win || win.path !== path) return;
+  const items = userMessageIndex?.path === path ? userMessageIndex.items : [];
+  const ordinal = items.findIndex((it) => it.index === index);
+  const offset = items.filter((it) => it.index < win.start).length;
+  const domEls = Array.from(els.thread.querySelectorAll<HTMLElement>(".msg.user"));
+  const domIndex = ordinal >= 0 ? ordinal - offset : -1;
+  const target =
+    (domIndex >= 0 ? domEls[domIndex] : undefined) ??
+    (() => {
+      const known = items.find((it) => it.index === index);
+      if (!known) return undefined;
+      return domEls.find((el) => domUserText(el) === known.text.trim());
+    })();
+  if (target) scrollToUserMessage(target);
 }
 
 async function loadOlderHistory(): Promise<void> {
@@ -4904,12 +5060,13 @@ async function loadOlderHistory(): Promise<void> {
     start: older.start,
     messages: [...older.messages, ...historyWindow.messages],
   };
-  historyWindow = merged;
   const scroller = els.messages;
   const prevHeight = scroller.scrollHeight;
   const prevTop = scroller.scrollTop;
-  renderWindowHistory(merged, false);
+  historyWindow = merged;
+  renderWindowHistory(merged, false, true);
   scroller.scrollTop = prevTop + (scroller.scrollHeight - prevHeight);
+  updateLoadOlderButton();
 }
 
 async function loadHistory(): Promise<boolean> {
@@ -5635,6 +5792,8 @@ function refreshMessageTimestamps(): void {
   }
 }
 
+let renderingHistory = false;
+
 function addMsg(
   kind: "user" | "assistant" | "status",
   before?: HTMLElement | null,
@@ -5645,9 +5804,13 @@ function addMsg(
   if (before?.parentElement === els.thread) els.thread.insertBefore(wrapper, before);
   else els.thread.appendChild(wrapper);
   if (kind !== "status") attachMessageTimestamp(wrapper, timestamp);
-  // runtime: the history never exceeds historyLimit — truncate from the top
-  while (els.thread.children.length > historyLimit) {
-    els.thread.firstElementChild?.remove();
+  // runtime streaming: keep the thread bounded to historyLimit children.
+  // History rendering (including older pages loaded on demand) must keep every
+  // message: the sliding window is already applied to the data slice.
+  if (!renderingHistory) {
+    while (els.thread.children.length > historyLimit) {
+      els.thread.firstElementChild?.remove();
+    }
   }
   scrollToBottom();
   return wrapper;
@@ -5672,14 +5835,20 @@ let scrollFrame: number | null = null;
 let forceScrollPending = false;
 let followScrollPending = false;
 
+let autoFollowSuppressedUntil = 0;
+
 function cancelPendingFollow(): void {
   stickToBottom = false;
   followScrollPending = false;
   forceScrollPending = false;
+  if (scrollFrame !== null) {
+    cancelAnimationFrame(scrollFrame);
+    scrollFrame = null;
+  }
 }
 
 function scrollToBottom(force = false): void {
-  if (!force && !stickToBottom) return;
+  if (!force && (!stickToBottom || performance.now() < autoFollowSuppressedUntil)) return;
   forceScrollPending ||= force;
   // Preserve the follow decision made before the DOM grew. A layout-triggered
   // scroll event can observe the new distance before this frame runs; it must
@@ -9531,8 +9700,13 @@ function resetRemotePresentation(): void {
 }
 
 // faithful history: text, thinking and CARDS of the used tools (like the live view)
-function renderHistory(messages: unknown[], running = false): void {
-  fileTabs?.switchToChat();
+function renderHistory(
+  messages: unknown[],
+  running = false,
+  keepScroll = false,
+): void {
+  if (!keepScroll) fileTabs?.switchToChat();
+  renderingHistory = true;
   // The history may arrive while a startup extension is still waiting for
   // input. Rebuilding the thread must not silently discard its live dialog.
   const pendingDialog = inlineDialog?.el;
@@ -9866,9 +10040,15 @@ function renderHistory(messages: unknown[], running = false): void {
   if (pendingDialog && inlineDialog?.el === pendingDialog) {
     els.thread.appendChild(pendingDialog);
   }
+  renderingHistory = false;
   updateThinkingBlocksButton();
-  stickToBottom = true;
-  scrollToBottom(true);
+  if (keepScroll) {
+    cancelPendingFollow();
+    autoFollowSuppressedUntil = performance.now() + 800;
+  } else {
+    stickToBottom = true;
+    scrollToBottom(true);
+  }
 }
 
 // --- "back to bottom" button ------------------------------------------------
@@ -13040,7 +13220,15 @@ fileTabs = initFileTabs({
   renderMarkdown,
   t,
 });
-initUserRail({ t });
+userRail = initUserRail({
+  t,
+  getState: currentUserRailState,
+  onJump: (index, dom) => void handleUserRailJump(index, dom),
+  isDomFallback: isUserRailDomFallback,
+});
+new MutationObserver(() => scheduleUserIndexRefresh()).observe(els.thread, {
+  childList: true,
+});
 templates = initTemplates({
   t,
   fillInput: insertComposerText,

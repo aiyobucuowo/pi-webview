@@ -1,38 +1,39 @@
-// Right-edge minimap rail: one tick per user message. Hovering reveals the
-// list of user messages; clicking a tick or an entry scrolls to that message.
+// Right-edge minimap rail: one numbered tick per user message of the session
+// (full history, even before those messages are loaded). Hovering shows the
+// list; clicking a tick/item asks main.ts to load (if needed) and jump.
+
+export interface UserRailItem {
+  /** index in the full session message array */
+  index: number;
+  text: string;
+}
+
+export interface UserRailState {
+  items: UserRailItem[];
+  total: number;
+}
 
 export interface UserRailDeps {
   t: (key: string) => string;
+  getState: () => UserRailState;
+  onJump: (index: number, dom: boolean) => void;
+  isDomFallback: () => boolean;
 }
 
 export interface UserRailController {
   refresh(): void;
 }
 
-interface RailEntry {
-  el: HTMLElement;
-  text: string;
-  tick: HTMLElement;
-  item?: HTMLButtonElement;
-}
-
-function messageText(el: HTMLElement): string {
-  const bubble = el.querySelector<HTMLElement>(".bubble.user");
-  const raw = bubble?.textContent ?? el.textContent ?? "";
-  return raw.replace(/\s+/g, " ").trim();
-}
-
 export function initUserRail(deps: UserRailDeps): UserRailController {
   const messagesEl = document.getElementById("messages") as HTMLElement | null;
-  const threadEl = document.getElementById("thread") as HTMLElement | null;
   const railEl = document.getElementById("user-rail") as HTMLDivElement | null;
   const trackEl = document.getElementById("user-rail-track") as HTMLDivElement | null;
   const popoverEl = document.getElementById("user-rail-popover") as HTMLDivElement | null;
-  if (!messagesEl || !threadEl || !railEl || !trackEl || !popoverEl) {
+  if (!messagesEl || !railEl || !trackEl || !popoverEl) {
     return { refresh() {} };
   }
 
-  let entries: RailEntry[] = [];
+  let entries: Array<{ index: number; text: string; tick: HTMLButtonElement }> = [];
   let frame: number | null = null;
   let hideTimer: number | null = null;
 
@@ -45,16 +46,8 @@ export function initUserRail(deps: UserRailDeps): UserRailController {
     railEl!.style.height = `${Math.round(Math.max(0, rect.height - 16))}px`;
   }
 
-  function jumpTo(entry: RailEntry): void {
-    const messagesRect = messagesEl!.getBoundingClientRect();
-    const msgRect = entry.el.getBoundingClientRect();
-    const target = messagesEl!.scrollTop + (msgRect.top - messagesRect.top) - 16;
-    messagesEl!.scrollTo({ top: Math.max(0, target), behavior: "smooth" });
-    entry.el.classList.remove("user-rail-flash");
-    // restart the flash animation
-    void entry.el.offsetWidth;
-    entry.el.classList.add("user-rail-flash");
-    window.setTimeout(() => entry.el.classList.remove("user-rail-flash"), 1200);
+  function clearActive(): void {
+    for (const entry of entries) entry.tick.classList.remove("active");
   }
 
   function renderPopover(): void {
@@ -63,49 +56,49 @@ export function initUserRail(deps: UserRailDeps): UserRailController {
     head.className = "user-rail-popover-head";
     head.textContent = deps.t("userRailTitle");
     popoverEl!.appendChild(head);
-    entries.forEach((entry, index) => {
+    entries.forEach((entry, ordinal) => {
       const item = document.createElement("button");
       item.type = "button";
       item.className = "user-rail-item";
       const num = document.createElement("span");
       num.className = "user-rail-num";
-      num.textContent = String(index + 1);
+      num.textContent = String(ordinal + 1);
       const text = document.createElement("span");
       text.className = "user-rail-item-text";
       const label = entry.text.trim() || "…";
       text.textContent = label.length > 140 ? `${label.slice(0, 140)}…` : label;
       item.append(num, text);
-      item.title = `#${index + 1} ${label}`;
-      item.addEventListener("click", () => jumpTo(entry));
+      item.title = `#${ordinal + 1} ${label}`;
+      item.addEventListener("click", () => {
+        deps.onJump(entry.index, deps.isDomFallback());
+      });
       item.addEventListener("mouseenter", () => {
         for (const other of entries) other.tick.classList.toggle("active", other === entry);
       });
-      entry.item = item;
+      entry.tick.dataset.popoverItem = String(ordinal);
       popoverEl!.appendChild(item);
     });
   }
 
   function rebuild(): void {
-    const userEls = Array.from(threadEl!.querySelectorAll<HTMLElement>(".msg.user"));
-    railEl!.hidden = userEls.length === 0;
-    if (userEls.length === 0) {
+    const state = deps.getState();
+    const items = state.items;
+    railEl!.hidden = items.length === 0;
+    if (items.length === 0) {
       entries = [];
       trackEl!.textContent = "";
       popoverEl!.hidden = true;
       return;
     }
     positionRail();
-    const messagesRect = messagesEl!.getBoundingClientRect();
-    const contentHeight = Math.max(1, messagesEl!.scrollHeight);
-    const trackHeight = Math.max(40, trackEl!.clientHeight || messagesRect.height - 16);
+    const trackHeight = Math.max(40, trackEl!.clientHeight || messagesEl!.clientHeight - 16);
+    const total = Math.max(1, state.total);
     trackEl!.textContent = "";
     entries = [];
     const MIN_GAP = 15;
     let lastY = -MIN_GAP;
-    userEls.forEach((el, index) => {
-      const rect = el.getBoundingClientRect();
-      const top = rect.top - messagesRect.top + messagesEl!.scrollTop;
-      const ratio = Math.min(1, Math.max(0, top / contentHeight));
+    items.forEach((item, ordinal) => {
+      const ratio = Math.min(1, Math.max(0, item.index / total));
       let y = Math.round(ratio * (trackHeight - 14));
       if (y < lastY + MIN_GAP) y = lastY + MIN_GAP;
       if (y > trackHeight - 14) y = Math.max(lastY + 1, trackHeight - 14);
@@ -114,19 +107,18 @@ export function initUserRail(deps: UserRailDeps): UserRailController {
       tick.type = "button";
       tick.className = "user-rail-tick";
       tick.style.top = `${y}px`;
-      tick.textContent = String(index + 1);
-      const text = messageText(el);
-      const entry: RailEntry = { el, text, tick };
-      tick.title = `#${index + 1} ${text.length > 200 ? `${text.slice(0, 200)}…` : text}`;
+      tick.textContent = String(ordinal + 1);
+      const text = item.text;
+      tick.title = `#${ordinal + 1} ${text.length > 200 ? `${text.slice(0, 200)}…` : text}`;
       tick.addEventListener("click", (event) => {
         event.stopPropagation();
-        jumpTo(entry);
+        deps.onJump(item.index, deps.isDomFallback());
       });
       tick.addEventListener("mouseenter", () => {
-        for (const other of entries) other.tick.classList.toggle("active", other === entry);
+        for (const other of entries) other.tick.classList.toggle("active", other.tick === tick);
       });
       trackEl!.appendChild(tick);
-      entries.push(entry);
+      entries.push({ index: item.index, text, tick });
     });
     renderPopover();
   }
@@ -150,20 +142,17 @@ export function initUserRail(deps: UserRailDeps): UserRailController {
   railEl.addEventListener("mouseleave", () => {
     hideTimer = window.setTimeout(() => {
       popoverEl.hidden = true;
-      for (const entry of entries) entry.tick.classList.remove("active");
+      clearActive();
     }, 150);
   });
 
-  const observer = new MutationObserver(scheduleRebuild);
-  observer.observe(threadEl, { childList: true, subtree: true });
   window.addEventListener("resize", scheduleRebuild);
   if (typeof ResizeObserver !== "undefined") {
     new ResizeObserver(() => scheduleRebuild()).observe(messagesEl);
   }
-  messagesEl.addEventListener("scroll", () => {
-    if (!railEl.hidden) positionRail();
-  });
   scheduleRebuild();
 
-  return { refresh: scheduleRebuild };
+  return {
+    refresh: scheduleRebuild,
+  };
 }

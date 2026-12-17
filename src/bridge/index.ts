@@ -37,7 +37,7 @@ import { createMockIde } from "./mock-ide.ts";
 import { ConfigStore, readCompactionSettings, readThinkingSettings } from "./config.ts";
 import { PersistentSession } from "./persistent-session.ts";
 import { compactHistoryResponse } from "../ide/agent-stop.ts";
-import { readSessionHistoryWindow } from "./history.ts";
+import { readSessionHistoryWindow, readSessionUserMessages } from "./history.ts";
 import { listWorkspaceDirectory, readWorkspaceFile } from "./workspace-files.ts";
 import {
   listSessions,
@@ -900,6 +900,20 @@ function main(): void {
             respond(req.id ?? "", {
               ok: false,
               error: `history read failed: ${err instanceof Error ? err.message : String(err)}`,
+            });
+          });
+        return;
+      }
+      if (req.type === "getSessionUserMessages") {
+        void readSessionUserMessages(req.path)
+          .then((data) => {
+            if (data) respond(req.id ?? "", { ok: true, data });
+            else respond(req.id ?? "", { ok: false, error: "user messages unavailable" });
+          })
+          .catch((err: unknown) => {
+            respond(req.id ?? "", {
+              ok: false,
+              error: `user message index failed: ${err instanceof Error ? err.message : String(err)}`,
             });
           });
         return;
