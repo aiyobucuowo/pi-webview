@@ -491,6 +491,7 @@
     "modelSet": "Modello impostato: {model}",
     "thinkingLevelInvalid": "Livello di pensiero non valido. Disponibili: {levels}",
     "thinkingLevelSet": "Livello di pensiero: {level}",
-    "settingsThreadWidth": "Larghezza conversazione (rem)"
+    "settingsThreadWidth": "Larghezza conversazione (rem)",
+    "userRailTitle": "I miei messaggi"
   }
 }

@@ -114,6 +114,7 @@ import { renderSessionSidebar } from "./session-sidebar.ts";
 import { initFilePanel, type FilePanelController } from "./file-panel.ts";
 import { initTemplates, type TemplatesController } from "./templates.ts";
 import { initFileTabs, type FileTabsController } from "./file-tabs.ts";
+import { initUserRail } from "./user-rail.ts";
 import {
   closeInlineDialog,
   configureInlineDialogs,
@@ -13039,6 +13040,7 @@ fileTabs = initFileTabs({
   renderMarkdown,
   t,
 });
+initUserRail({ t });
 templates = initTemplates({
   t,
   fillInput: insertComposerText,

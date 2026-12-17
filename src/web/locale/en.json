@@ -492,6 +492,7 @@
     "modelSet": "Model set: {model}",
     "thinkingLevelInvalid": "Invalid thinking level. Available: {levels}",
     "thinkingLevelSet": "Thinking level: {level}",
-    "settingsThreadWidth": "Conversation width (rem)"
+    "settingsThreadWidth": "Conversation width (rem)",
+    "userRailTitle": "My messages"
   }
 }
