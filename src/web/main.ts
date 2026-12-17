@@ -11,10 +11,8 @@ import type {
   UserConfig,
   SessionInfo,
   SessionListResult,
-  SessionSearchResponse,
   SessionSearchResult,
   SessionSearchMatch,
-  SessionToolInfo,
   ChildSessionInfo,
   DirectoryListing,
   CliFlags,
@@ -122,6 +120,10 @@ import { thinkingPaintDecision } from "./thinking-render.ts";
 import { openFolderBrowser } from "./folder-browser.ts";
 import { renderSessionSidebar } from "./session-sidebar.ts";
 import { renderChildSessionBarView } from "./child-session-bar.ts";
+import {
+  createSidebarSearchController,
+  type SidebarSearchController,
+} from "./sidebar-search.ts";
 import { initFilePanel, type FilePanelController } from "./file-panel.ts";
 import { initTemplates, type TemplatesController } from "./templates.ts";
 import { initFileTabs, type FileTabsController } from "./file-tabs.ts";
@@ -2240,7 +2242,7 @@ function applyUiStrings(): void {
   els.sidebar.setAttribute("aria-label", t("sessions"));
   els.sidebarCollapse.title = t("sidebarCollapse");
   els.sidebarResizer.title = t("sidebarResizer");
-  applySidebarSearchLabels();
+  sidebarSearch?.applyLabels();
   renderChildSessionsBar();
   els.sidebarNew.title = t("newSession");
   els.loadOlder.textContent = t("loadOlderMessages");
@@ -3463,9 +3465,7 @@ els.sidebarSessions.addEventListener("click", (e) => {
   if (searchMatchEl) {
     const ri = Number(searchMatchEl.dataset.result);
     const mi = Number(searchMatchEl.dataset.match);
-    const result = sidebarSearchResponse?.results[ri];
-    const match = result?.matches[mi];
-    if (result && match) void openSearchMatch(result, match);
+    sidebarSearch?.openResult(ri, mi);
     return;
   }
   const searchHead = target.closest<HTMLElement>(".search-result-head");
@@ -3519,23 +3519,12 @@ els.sidebarSessions.addEventListener("click", (e) => {
   }
 });
 
-els.sidebarSearch.addEventListener("input", handleSidebarSearchInput);
-els.sidebarSearchCategory.addEventListener("change", () => {
-  sidebarSearchCategory = els.sidebarSearchCategory.value || "title";
-  saveSidebarSearchCategory();
-  sidebarSearchResponse = null;
-  sidebarSearchQuery = "";
-  sidebarSearchLoading = false;
-  sidebarSearchSeq += 1;
-  applySidebarSearchLabels();
-  if (sidebarSearchCategory === "title" || !els.sidebarSearch.value.trim()) {
-    populateSidebar();
-  } else {
-    scheduleSidebarContentSearch();
-  }
-});
+els.sidebarSearch.addEventListener("input", () => sidebarSearch?.handleInput());
+els.sidebarSearchCategory.addEventListener("change", () =>
+  sidebarSearch?.handleCategoryChange(),
+);
 els.sidebarSearchCategory.addEventListener("focus", () => {
-  void loadSidebarSearchTools();
+  void sidebarSearch?.loadTools();
 });
 
 els.sidebarSessions.addEventListener("pointerover", (e) => {
@@ -4694,337 +4683,7 @@ function ensureWorkspaceGroupExpanded(): void {
   }
 }
 
-const SIDEBAR_SEARCH_CATEGORY_KEY = "pi-webview-search-category";
-let sidebarSearchCategory = "title";
-let sidebarSearchTools: SessionToolInfo[] = [];
-let sidebarSearchToolsKey = "";
-let sidebarSearchTimer: number | null = null;
-let sidebarSearchSeq = 0;
-let sidebarSearchLoading = false;
-let sidebarSearchResponse: SessionSearchResponse | null = null;
-let sidebarSearchQuery = "";
-
-function loadSidebarSearchCategory(): void {
-  try {
-    const stored = localStorage.getItem(SIDEBAR_SEARCH_CATEGORY_KEY);
-    if (
-      stored === "title" ||
-      stored === "all" ||
-      stored === "user" ||
-      stored === "assistant" ||
-      stored === "tool" ||
-      (stored && stored.startsWith("tool:"))
-    ) {
-      sidebarSearchCategory = stored;
-    }
-  } catch {
-    sidebarSearchCategory = "title";
-  }
-}
-function saveSidebarSearchCategory(): void {
-  try {
-    localStorage.setItem(SIDEBAR_SEARCH_CATEGORY_KEY, sidebarSearchCategory);
-  } catch {
-    // localStorage unavailable
-  }
-}
-function sidebarSearchIsContent(): boolean {
-  return sidebarSearchCategory !== "title";
-}
-function sidebarSearchWorkspaces(): string[] {
-  return [...new Set([...(workspacePath ? [workspacePath] : []), ...openWorkspaces])];
-}
-
-function renderSidebarSearchCategoryOptions(): void {
-  const select = els.sidebarSearchCategory;
-  if (!select) return;
-  const selected = sidebarSearchCategory;
-  select.textContent = "";
-  const addOption = (parent: HTMLElement, value: string, label: string): void => {
-    const opt = document.createElement("option");
-    opt.value = value;
-    opt.textContent = label;
-    parent.appendChild(opt);
-  };
-  addOption(select, "title", t("searchCategoryTitle"));
-  const contentGroup = document.createElement("optgroup");
-  contentGroup.label = t("searchCategoryContentGroup");
-  addOption(contentGroup, "all", t("searchCategoryAll"));
-  addOption(contentGroup, "user", t("searchCategoryUser"));
-  addOption(contentGroup, "assistant", t("searchCategoryAssistant"));
-  addOption(contentGroup, "tool", t("searchCategoryToolsAll"));
-  select.appendChild(contentGroup);
-  const toolGroup = document.createElement("optgroup");
-  toolGroup.label = t("searchCategoryToolsGroup");
-  const names = sidebarSearchTools.map((tool) => tool.name);
-  if (selected.startsWith("tool:")) {
-    const current = selected.slice("tool:".length);
-    if (current && !names.includes(current)) names.unshift(current);
-  }
-  if (names.length === 0) {
-    const opt = document.createElement("option");
-    opt.value = "tool";
-    opt.disabled = true;
-    opt.textContent = "—";
-    toolGroup.appendChild(opt);
-  }
-  for (const name of names) {
-    const info = sidebarSearchTools.find((tool) => tool.name === name);
-    const label = info && info.count > 0 ? `${name} (${info.count})` : name;
-    addOption(toolGroup, `tool:${name}`, label);
-  }
-  select.appendChild(toolGroup);
-  select.value = [...select.options].some((o) => o.value === selected) ? selected : "title";
-}
-
-function applySidebarSearchLabels(): void {
-  if (!els.sidebarSearch || !els.sidebarSearchCategory) return;
-  renderSidebarSearchCategoryOptions();
-  els.sidebarSearchCategory.title = t("searchCategoryLabel");
-  els.sidebarSearchCategory.setAttribute("aria-label", t("searchCategoryLabel"));
-  if (sidebarSearchIsContent()) {
-    els.sidebarSearch.placeholder = t("searchContentPlaceholder");
-    els.sidebarSearch.title = t("searchContentHint");
-  } else {
-    els.sidebarSearch.placeholder = t("searchSessions");
-    els.sidebarSearch.title = t("searchSessionsHint");
-  }
-}
-
-async function loadSidebarSearchTools(force = false): Promise<void> {
-  const workspaces = sidebarSearchWorkspaces();
-  const key = workspaces.join("|");
-  if (!force && key === sidebarSearchToolsKey) return;
-  sidebarSearchToolsKey = key;
-  const res = await ideRequest({ type: "listSessionTools", workspaces });
-  if (!res?.ok || !res.data || typeof res.data !== "object") return;
-  if (key !== sidebarSearchWorkspaces().join("|")) return;
-  const raw = (res.data as { tools?: unknown }).tools;
-  if (!Array.isArray(raw)) return;
-  sidebarSearchTools = raw
-    .filter(
-      (tool): tool is { name: string; count?: number } =>
-        !!tool && typeof tool === "object" && typeof (tool as { name?: unknown }).name === "string",
-    )
-    .map((tool) => ({
-      name: tool.name,
-      count: typeof tool.count === "number" ? tool.count : 0,
-    }));
-  renderSidebarSearchCategoryOptions();
-}
-
-function clearSidebarSearchTimer(): void {
-  if (sidebarSearchTimer !== null) {
-    window.clearTimeout(sidebarSearchTimer);
-    sidebarSearchTimer = null;
-  }
-}
-
-function handleSidebarSearchInput(): void {
-  if (!sidebarSearchIsContent()) {
-    clearSidebarSearchTimer();
-    sidebarSearchSeq += 1;
-    sidebarSearchLoading = false;
-    sidebarSearchResponse = null;
-    sidebarSearchQuery = "";
-    populateSidebar();
-    return;
-  }
-  const query = els.sidebarSearch.value.trim();
-  if (!query) {
-    clearSidebarSearchTimer();
-    sidebarSearchSeq += 1;
-    sidebarSearchLoading = false;
-    sidebarSearchResponse = null;
-    sidebarSearchQuery = "";
-    populateSidebar();
-    return;
-  }
-  scheduleSidebarContentSearch();
-}
-
-function scheduleSidebarContentSearch(): void {
-  const query = els.sidebarSearch.value.trim();
-  if (!query) return;
-  clearSidebarSearchTimer();
-  sidebarSearchLoading = true;
-  sidebarSearchResponse = null;
-  sidebarSearchQuery = query;
-  populateSidebar();
-  sidebarSearchTimer = window.setTimeout(() => {
-    sidebarSearchTimer = null;
-    void runSidebarContentSearch(query);
-  }, 220);
-}
-
-async function runSidebarContentSearch(query: string): Promise<void> {
-  const seq = ++sidebarSearchSeq;
-  const category = sidebarSearchCategory;
-  const workspaces = sidebarSearchWorkspaces();
-  const res = await ideRequest({
-    type: "searchSessions",
-    query,
-    category,
-    workspaces,
-    maxResults: 60,
-  });
-  if (seq !== sidebarSearchSeq) return;
-  if (category !== sidebarSearchCategory || query !== els.sidebarSearch.value.trim()) return;
-  sidebarSearchLoading = false;
-  if (res?.ok && res.data && typeof res.data === "object") {
-    sidebarSearchResponse = res.data as SessionSearchResponse;
-  } else {
-    sidebarSearchResponse = { query, category, results: [], totalMatches: 0 };
-  }
-  populateSidebar();
-}
-
-function appendHighlightedText(container: HTMLElement, text: string, query: string): void {
-  const terms = query
-    .split(/\s+/)
-    .map((term) => term.trim())
-    .filter(Boolean)
-    .sort((a, b) => b.length - a.length);
-  if (terms.length === 0) {
-    container.textContent = text;
-    return;
-  }
-  const escaped = terms.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const regex = new RegExp(`(${escaped.join("|")})`, "gi");
-  const parts = text.split(regex);
-  for (const part of parts) {
-    if (!part) continue;
-    if (terms.some((term) => term.toLocaleLowerCase() === part.toLocaleLowerCase())) {
-      const mark = document.createElement("mark");
-      mark.className = "search-hit";
-      mark.textContent = part;
-      container.appendChild(mark);
-    } else {
-      container.appendChild(document.createTextNode(part));
-    }
-  }
-}
-
-function appendSidebarNewRow(listEl: HTMLElement): void {
-  const newBtn = document.createElement("button");
-  newBtn.type = "button";
-  newBtn.className = "session-item new-session sidebar-new";
-  newBtn.dataset.action = "new";
-  newBtn.classList.toggle("active", !!currentSessionPath && isNewSession(currentSession()));
-  const newLabel = document.createElement("span");
-  newLabel.className = "session-item-label";
-  newLabel.textContent =
-    currentSessionPath && isNewSession(currentSession()) && currentSession()
-      ? sessionDisplayLabel(currentSession()!)
-      : t("newSession");
-  const newIcon = document.createElement("span");
-  newIcon.className = "session-item-meta";
-  newIcon.textContent = currentSessionPath && isNewSession(currentSession()) ? "(0)" : "＋";
-  newBtn.append(newLabel, newIcon);
-  listEl.appendChild(newBtn);
-}
-
-function renderSidebarSearchResults(): void {
-  const listEl = els.sidebarSessions;
-  listEl.textContent = "";
-  appendSidebarNewRow(listEl);
-  if (sidebarSearchLoading) {
-    const status = document.createElement("div");
-    status.className = "search-status";
-    status.textContent = t("searching");
-    listEl.appendChild(status);
-    return;
-  }
-  const query = els.sidebarSearch.value.trim();
-  const response = sidebarSearchResponse;
-  if (
-    !response ||
-    response.query !== query ||
-    response.category !== sidebarSearchCategory ||
-    sidebarSearchQuery !== query
-  ) {
-    const status = document.createElement("div");
-    status.className = "search-status";
-    status.textContent = t("searching");
-    listEl.appendChild(status);
-    return;
-  }
-  if (response.results.length === 0) {
-    const empty = document.createElement("div");
-    empty.className = "search-status";
-    empty.textContent = t("searchNoResults");
-    listEl.appendChild(empty);
-    return;
-  }
-  const summary = document.createElement("div");
-  summary.className = "search-summary";
-  summary.textContent = tpl(t("searchResultsSummary"), {
-    sessions: String(response.results.length),
-    matches: String(response.totalMatches),
-  });
-  listEl.appendChild(summary);
-  const MAX_VISIBLE = 5;
-  response.results.forEach((result, resultIndex) => {
-    const wrapper = document.createElement("div");
-    wrapper.className = "search-result";
-    const head = document.createElement("button");
-    head.type = "button";
-    head.className = "search-result-head";
-    head.dataset.path = result.path;
-    const label = document.createElement("span");
-    label.className = "search-result-name";
-    const info = sessions.find((candidate) => candidate.path === result.path);
-    label.textContent = info
-      ? sessionLabel(info)
-      : result.name || result.path.split(/[\\/]/).pop() || result.path;
-    const ws = document.createElement("span");
-    ws.className = "search-result-ws";
-    ws.textContent = sessionDirectoryName(result.cwd ?? "") || "…";
-    const count = document.createElement("span");
-    count.className = "search-result-count";
-    count.textContent = String(result.count);
-    head.append(label, ws, count);
-    wrapper.appendChild(head);
-    const visible = result.matches.slice(0, MAX_VISIBLE);
-    visible.forEach((match, matchIndex) => {
-      const item = document.createElement("button");
-      item.type = "button";
-      item.className = "search-match-item";
-      item.dataset.result = String(resultIndex);
-      item.dataset.match = String(matchIndex);
-      const badge = document.createElement("span");
-      badge.className = `search-match-badge ${match.category}`;
-      if (match.category === "user") {
-        badge.textContent = t("searchUserBadge");
-      } else if (match.category === "assistant") {
-        badge.textContent = t("searchAssistantBadge");
-      } else {
-        badge.textContent = match.toolName ?? "tool";
-        badge.title = match.source === "result" ? t("searchToolResult") : t("searchToolCall");
-      }
-      const snippet = document.createElement("span");
-      snippet.className = "search-match-snippet";
-      appendHighlightedText(snippet, match.snippet, query);
-      item.append(badge, snippet);
-      if (match.category === "tool" && match.source === "result") {
-        const src = document.createElement("span");
-        src.className = "search-match-source";
-        src.textContent = "↳";
-        src.title = t("searchToolResult");
-        item.appendChild(src);
-      }
-      wrapper.appendChild(item);
-    });
-    const shown = visible.length;
-    if (result.count > shown) {
-      const more = document.createElement("div");
-      more.className = "search-more";
-      more.textContent = tpl(t("searchMoreMatches"), { n: String(result.count - shown) });
-      wrapper.appendChild(more);
-    }
-    listEl.appendChild(wrapper);
-  });
-}
+let sidebarSearch: SidebarSearchController | null = null;
 
 function findSearchTarget(match: SessionSearchMatch, query: string): HTMLElement | null {
   const terms = query
@@ -5152,9 +4811,9 @@ async function jumpToSearchMatch(
 async function openSearchMatch(
   result: SessionSearchResult,
   match: SessionSearchMatch,
+  query: string,
 ): Promise<void> {
   if (window.innerWidth <= 760) setSidebarOpen(false);
-  const query = sidebarSearchResponse?.query ?? els.sidebarSearch.value.trim();
   if (currentSessionPath !== result.path) {
     await pickSession(result.path);
   }
@@ -5286,9 +4945,9 @@ function populateSidebar(): void {
   els.sidebarNew.title = workspacePath
     ? tpl(t("newSessionInWorkspaceTitle"), { path: workspacePath })
     : t("newSession");
-  void loadSidebarSearchTools();
-  if (sidebarSearchIsContent() && els.sidebarSearch.value.trim().length > 0) {
-    renderSidebarSearchResults();
+  void sidebarSearch?.loadTools();
+  if (sidebarSearch?.isActiveQuery()) {
+    sidebarSearch.renderResults();
     return;
   }
   renderSessionSidebar({
@@ -14419,7 +14078,23 @@ configureCollapseFooterUi({
   scrollToBottom,
 });
 observeChatBlocks(els.thread);
-loadSidebarSearchCategory();
+sidebarSearch = createSidebarSearchController({
+  input: els.sidebarSearch,
+  categorySelect: els.sidebarSearchCategory,
+  listEl: els.sidebarSessions,
+  request: (req) => ideRequest(req),
+  getWorkspacePath: () => workspacePath,
+  getOpenWorkspaces: () => openWorkspaces,
+  getSessions: () => sessions,
+  getCurrentSessionPath: () => currentSessionPath,
+  getCurrentSession: () => currentSession(),
+  isNewSession: (session) => isNewSession(session),
+  sessionLabel: (session) => sessionLabel(session),
+  sessionDisplayLabel: (session) => sessionDisplayLabel(session),
+  onStateChanged: () => populateSidebar(),
+  openMatch: (result, match, query) => void openSearchMatch(result, match, query),
+});
+sidebarSearch.loadCategory();
 applyUiStrings();
 
 async function boot(): Promise<void> {
