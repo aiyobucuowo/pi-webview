@@ -2518,14 +2518,22 @@ function handleIdeResponse(res: IdeResponse): void {
       themePref = cfg.theme;
       applyTheme(themePref);
     }
-    palettePref = normalizePalette(cfg.palette);
-    fontSansPref =
-      typeof cfg.fontSans === "string" && cfg.fontSans ? cfg.fontSans : undefined;
-    fontMonoPref =
-      typeof cfg.fontMono === "string" && cfg.fontMono ? cfg.fontMono : undefined;
-    fontSizePref = normalizeFontSize(cfg.fontSize);
-    applyAppearancePrefs();
-    updateAppearanceControls();
+    // Only a config response carries appearance fields: other ide responses
+    // (trust, sessions, workspace…) must not reset them to defaults.
+    if ("palette" in cfg || "fontSize" in cfg || "fontSans" in cfg || "fontMono" in cfg) {
+      if ("palette" in cfg) palettePref = normalizePalette(cfg.palette);
+      if ("fontSans" in cfg) {
+        fontSansPref =
+          typeof cfg.fontSans === "string" && cfg.fontSans ? cfg.fontSans : undefined;
+      }
+      if ("fontMono" in cfg) {
+        fontMonoPref =
+          typeof cfg.fontMono === "string" && cfg.fontMono ? cfg.fontMono : undefined;
+      }
+      if ("fontSize" in cfg) fontSizePref = normalizeFontSize(cfg.fontSize);
+      applyAppearancePrefs();
+      updateAppearanceControls();
+    }
     timeFormatPref = cfg.timeFormat === "12" ? "12" : "24";
     els.timeFormat.value = timeFormatPref;
     refreshMessageTimestamps();
@@ -3417,6 +3425,7 @@ async function deleteSessionFlow(path: string): Promise<void> {
     // writing to the old file before it is unlinked.
     if (isCurrent) {
       els.thread.textContent = "";
+    renderedHistoryKey = null;
       try {
         const response = await rpcRequest({ type: "new_session" });
         if (response.success) {
@@ -3470,6 +3479,7 @@ async function startNewSession(): Promise<void> {
     refreshSessionNotificationOverride();
     renderNativeQueues([], []);
     els.thread.textContent = "";
+    renderedHistoryKey = null;
     sessionHasMessages = false;
     // refreshSessions → loadHistory renders the welcome banner (Context/
     // Skills/Extensions) while the new session chat is still empty.
@@ -4303,8 +4313,9 @@ function initSidebarResizer(): void {
     document.body.classList.add("sidebar-resizing");
     const startX = e.clientX;
     const startWidth = els.sidebar.getBoundingClientRect().width;
+    let applied = Math.round(startWidth);
     const move = (ev: PointerEvent): void => {
-      applySidebarWidth(startWidth + (ev.clientX - startX));
+      applied = applySidebarWidth(startWidth + (ev.clientX - startX));
     };
     const up = (): void => {
       els.sidebarResizer.classList.remove("dragging");
@@ -4313,10 +4324,7 @@ function initSidebarResizer(): void {
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
       try {
-        localStorage.setItem(
-          SIDEBAR_WIDTH_KEY,
-          String(Math.round(els.sidebar.getBoundingClientRect().width)),
-        );
+        localStorage.setItem(SIDEBAR_WIDTH_KEY, String(applied));
       } catch {
         // localStorage unavailable
       }
@@ -4346,6 +4354,7 @@ function loadExpandedGroups(): void {
       const parsed = JSON.parse(raw) as unknown;
       if (Array.isArray(parsed)) {
         expandedGroups = new Set(parsed.filter((x): x is string => typeof x === "string"));
+        expandedGroupsInitialized = true;
       }
     }
   } catch {
@@ -4364,12 +4373,12 @@ function saveExpandedGroups(): void {
 function ensureWorkspaceGroupExpanded(): void {
   if (workspacePath && !expandedGroupsInitialized) {
     expandedGroups.add(workspacePath);
+    expandedGroupsInitialized = true;
   }
   if (currentSessionPath) {
     const cur = currentSession();
     if (cur?.cwd) expandedGroups.add(cur.cwd);
   }
-  expandedGroupsInitialized = true;
 }
 
 function populateSidebar(): void {
@@ -4679,6 +4688,57 @@ async function refreshSessionsOnce(
   return historyLoaded;
 }
 
+// Client-side history cache keyed by session path + file signature (mtime:size):
+// switching back to an already visited, unchanged session renders instantly and
+// skips the (expensive) get_messages/get_entries round trip.
+interface CachedHistory {
+  signature: string;
+  messages: unknown[];
+  entries: unknown;
+}
+const historyCache = new Map<string, CachedHistory>();
+const HISTORY_CACHE_LIMIT = 4;
+let renderedHistoryKey: string | null = null;
+
+function sessionHistorySignature(path: string | null): string | null {
+  if (!path) return null;
+  const info = sessions.find((s) => s.path === path);
+  if (!info) return null;
+  const mtime = info.mtime ?? info.lastActivity;
+  if (mtime == null) return null;
+  return `${mtime}:${info.sizeBytes ?? 0}`;
+}
+
+function historyCacheKey(path: string | null, signature: string | null): string | null {
+  return path && signature ? `${path}|${signature}` : null;
+}
+
+function cacheHistory(
+  path: string | null,
+  signature: string | null,
+  messages: unknown[],
+  entries: unknown,
+): void {
+  if (!path || !signature) return;
+  historyCache.delete(path);
+  historyCache.set(path, { signature, messages, entries });
+  while (historyCache.size > HISTORY_CACHE_LIMIT) {
+    const oldest = historyCache.keys().next().value;
+    if (oldest === undefined) break;
+    historyCache.delete(oldest);
+  }
+}
+
+function renderCachedHistory(messages: unknown[], entries: unknown): void {
+  const history = withAgentStopEntries(messages, entries);
+  renderHistory(history.slice(-historyLimit), false);
+  seedMessageHistory(messages.slice(-historyLimit));
+  sessionHasMessages = messages.some((m) => {
+    const role = (m as { role?: string }).role;
+    return role === "user" || role === "assistant" || role === "custom";
+  });
+}
+
 async function loadHistory(): Promise<boolean> {
   const epoch = sessionEpoch;
   if (startupRpcBlocked) return false;
@@ -4694,7 +4754,21 @@ async function loadHistory(): Promise<boolean> {
     );
   }
   let loaded = false;
+  const cacheSig = sessionHistorySignature(currentSessionPath);
+  const cacheKey = historyCacheKey(currentSessionPath, cacheSig);
+  const cachedEntry = currentSessionPath ? historyCache.get(currentSessionPath) : undefined;
+  const cacheHit = !!cachedEntry && !!cacheSig && cachedEntry.signature === cacheSig;
   try {
+    if (cacheHit && cachedEntry) {
+      // unchanged session file: reuse the cached history (no RPC round trip)
+      if (cacheKey && renderedHistoryKey !== cacheKey) {
+        renderCachedHistory(cachedEntry.messages, cachedEntry.entries);
+        renderedHistoryKey = cacheKey;
+      }
+      historyLoadFailed = false;
+      loaded = true;
+      throw { __cacheHit: true };
+    }
     const metadata = rpcRequest(rpc.getEntries(), undefined, SESSION_HISTORY_TIMEOUT_MS);
     // On reattach, make get_messages the last awaited frame. Its live snapshot
     // must be painted synchronously before the next WebSocket message task.
@@ -4751,8 +4825,18 @@ async function loadHistory(): Promise<boolean> {
       const role = (m as { role?: string }).role;
       return role === "user" || role === "assistant" || role === "custom";
     });
+    cacheHistory(
+      currentSessionPath,
+      cacheSig,
+      messages,
+      entries.success ? entries.data : undefined,
+    );
+    renderedHistoryKey = cacheKey;
     loaded = true;
   } catch (error) {
+    if (typeof error === "object" && error !== null && "__cacheHit" in error) {
+      // cached history already rendered above
+    } else {
     if (startupRpcBlocked || !isCurrentSession(epoch)) return false;
     sessionHasMessages = false;
     historyLoadFailed = true;
@@ -4762,6 +4846,7 @@ async function loadHistory(): Promise<boolean> {
         reason: error instanceof Error ? error.message : t("sessionSwitchUnknownError"),
       }),
     );
+    }
   }
   void fetchSessionStats(); // context gauge after every session change
   void fetchBalance(); // real provider balance (after currentModel is known)
@@ -5058,6 +5143,7 @@ async function changeWorkspace(): Promise<void> {
     if (choice === "move") void persistBrowserSessionUrl();
     else refreshSessionNotificationOverride();
     els.thread.textContent = "";
+    renderedHistoryKey = null;
     sessionHasMessages = false;
     historyLoaded = await refreshSessions(choice === "move");
   } finally {
@@ -5139,6 +5225,20 @@ async function performSwitchSession(path: string): Promise<boolean> {
       if (infoRes?.ok) info = infoRes.data as SessionInfo;
     }
     const savedModel = info?.model;
+
+    // instant switch: if this session's history is cached and its file has not
+    // changed, paint it right away while the RPC switch runs in the background
+    const earlySig = sessionHistorySignature(path);
+    const earlyCached = historyCache.get(path);
+    const earlyKey = historyCacheKey(path, earlySig);
+    if (earlyCached && earlySig && earlyCached.signature === earlySig) {
+      if (earlyKey && renderedHistoryKey !== earlyKey) {
+        renderCachedHistory(earlyCached.messages, earlyCached.entries);
+        renderedHistoryKey = earlyKey;
+        updateDocumentTitle();
+      }
+      if (sessionLoading) endSessionLoading();
+    }
 
     const res = await rpcRequest(
       { type: "switch_session", sessionPath: path },

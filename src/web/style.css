@@ -241,6 +241,8 @@ button {
 }
 .session-sidebar {
   flex: 0 0 var(--sidebar-width, 252px);
+  min-width: 0;
+  max-width: 100%;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -276,8 +278,10 @@ body:not(.sidebar-open) .session-sidebar {
 }
 .sidebar-sessions {
   flex: 1 1 auto;
+  min-width: 0;
   padding: 4px 6px 10px;
   overflow-y: auto;
+  overflow-x: hidden;
 }
 .sidebar-group-title {
   padding: 10px 8px 4px;
@@ -305,19 +309,33 @@ body:not(.sidebar-open) .session-sidebar {
   margin-right: 4px;
 }
 .sidebar-resizer {
-  flex: 0 0 5px;
-  width: 5px;
-  margin-left: -2px;
-  margin-right: -2px;
+  position: relative;
+  z-index: 30;
+  flex: 0 0 6px;
+  width: 6px;
   height: 100%;
   cursor: col-resize;
-  z-index: 20;
   touch-action: none;
-  transition: background-color var(--transition);
+  background: transparent;
 }
-.sidebar-resizer:hover,
-.sidebar-resizer.dragging {
-  background: color-mix(in srgb, var(--accent) 55%, transparent);
+.sidebar-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-0.5px);
+  background: var(--border);
+  transition:
+    width var(--transition),
+    background-color var(--transition);
+}
+.sidebar-resizer:hover::after,
+.sidebar-resizer.dragging::after {
+  width: 3px;
+  transform: translateX(-1.5px);
+  background: var(--accent);
 }
 body:not(.sidebar-open) .sidebar-resizer {
   display: none;
@@ -368,6 +386,7 @@ body:not(.sidebar-open) .sidebar-resizer {
   align-items: center;
   gap: 5px;
   width: 100%;
+  min-width: 0;
   padding: 10px 8px 4px;
   background: none;
   border: none;

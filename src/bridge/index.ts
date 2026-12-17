@@ -242,9 +242,19 @@ function serveStatic(root: string, req: IncomingMessage, res: ServerResponse): v
     res.writeHead(404).end("not found");
     return;
   }
-  res.writeHead(200, {
+  const headers: Record<string, string> = {
     "Content-Type": MIME[extname(filePath)] ?? "application/octet-stream",
-  });
+  };
+  if (pathname === "/index.html") {
+    // always revalidate the shell so rebuilt assets are picked up immediately
+    headers["Cache-Control"] = "no-cache, no-store, must-revalidate";
+  } else if (pathname.startsWith("/assets/")) {
+    // hashed asset names: safe to cache forever
+    headers["Cache-Control"] = "public, max-age=31536000, immutable";
+  } else {
+    headers["Cache-Control"] = "no-cache";
+  }
+  res.writeHead(200, headers);
   createReadStream(filePath).pipe(res);
 }
 
