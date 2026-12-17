@@ -80,6 +80,14 @@
   --ansi-13: #d2a4ff;
   --ansi-14: #5eead4;
   --ansi-15: #ffffff;
+  --hl-comment: #8b929c;
+  --hl-keyword: #c678dd;
+  --hl-string: #8ec07c;
+  --hl-number: #d19a66;
+  --hl-fn: #61afef;
+  --hl-type: #e5c07b;
+  --hl-var: #e06c75;
+  --hl-meta: #cc7d5e;
 }
 
 
