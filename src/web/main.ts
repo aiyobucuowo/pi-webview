@@ -110,6 +110,13 @@ import {
 import { thinkingPaintDecision } from "./thinking-render.ts";
 import { openFolderBrowser } from "./folder-browser.ts";
 import { renderSessionSidebar } from "./session-sidebar.ts";
+import {
+  createHistoryPrefetch,
+  historyWindowKey,
+  requestHistoryWindow,
+  type HistoryPrefetchController,
+  type HistoryWindowState,
+} from "./history-window.ts";
 import { renderChildSessionBarView } from "./child-session-bar.ts";
 import { initSpeechUi, type SpeechUiController } from "./speech-ui.ts";
 import {
@@ -3472,15 +3479,6 @@ async function refreshSessionsOnce(
 
 // Windowed history: the bridge reads the session file through pi's SDK and
 // sends only the last `historyLimit` messages; older pages load on demand.
-interface HistoryWindowState {
-  path: string;
-  signature: string;
-  messages: unknown[];
-  entries: unknown[];
-  leafId: string | null;
-  total: number;
-  start: number;
-}
 let historyWindow: HistoryWindowState | null = null;
 let renderedWindowKey: string | null = null;
 
@@ -3545,95 +3543,27 @@ function tryRestoreThreadFromCache(path: string): boolean {
   return true;
 }
 
-// Prefetch session windows on sidebar hover so a click has the data ready.
-const prefetchedWindows = new Map<string, HistoryWindowState>();
-const prefetchInFlight = new Set<string>();
-const PREFETCH_MAX_BYTES = 8 * 1024 * 1024;
-let sidebarPrefetchTimer: number | null = null;
-let sidebarPrefetchPath: string | null = null;
-
-function scheduleSidebarPrefetch(path: string): void {
-  if (!path || path === currentSessionPath) return;
-  if (sidebarPrefetchTimer !== null) window.clearTimeout(sidebarPrefetchTimer);
-  sidebarPrefetchPath = path;
-  sidebarPrefetchTimer = window.setTimeout(() => {
-    sidebarPrefetchTimer = null;
-    const target = sidebarPrefetchPath;
-    sidebarPrefetchPath = null;
-    if (target) void prefetchSessionWindow(target);
-  }, 180);
-}
-
-function cancelSidebarPrefetch(path: string): void {
-  if (sidebarPrefetchPath !== path) return;
-  if (sidebarPrefetchTimer !== null) window.clearTimeout(sidebarPrefetchTimer);
-  sidebarPrefetchTimer = null;
-  sidebarPrefetchPath = null;
-}
-
-async function prefetchSessionWindow(path: string): Promise<void> {
-  if (!path || path === currentSessionPath) return;
-  if (prefetchedWindows.has(path) || threadDomCache.has(path)) return;
-  if (prefetchInFlight.has(path) || prefetchInFlight.size >= 2) return;
-  const info = sessions.find((candidate) => candidate.path === path);
-  if (info?.sizeBytes && info.sizeBytes > PREFETCH_MAX_BYTES) return;
-  prefetchInFlight.add(path);
-  try {
-    const win = await fetchHistoryWindow(path);
-    if (win) {
-      prefetchedWindows.delete(path);
-      prefetchedWindows.set(path, win);
-      while (prefetchedWindows.size > 6) {
-        const oldest = prefetchedWindows.keys().next().value;
-        if (oldest === undefined) break;
-        prefetchedWindows.delete(oldest);
-      }
-    }
-  } catch {
-    // prefetch is best-effort
-  } finally {
-    prefetchInFlight.delete(path);
-  }
-}
 let filePanel: FilePanelController | null = null;
 let templates: TemplatesController | null = null;
 let fileTabs: FileTabsController | null = null;
 let userRail: UserRailController | null = null;
 
-function historyWindowKey(w: HistoryWindowState): string {
-  return `${w.path}|${w.signature}|${w.start}`;
-}
+let historyPrefetch: HistoryPrefetchController | null = null;
 
-async function fetchHistoryWindow(
+function fetchHistoryWindow(
   path: string,
   before = 0,
   limit = historyLimit,
 ): Promise<HistoryWindowState | null> {
-  const res = await ideRequest({
-    type: "getHistoryWindow",
-    path,
-    limit,
-    before,
-  });
-  if (!res?.ok || !res.data || typeof res.data !== "object") return null;
-  const data = res.data as {
-    messages?: unknown;
-    entries?: unknown;
-    leafId?: unknown;
-    total?: unknown;
-    start?: unknown;
-    signature?: unknown;
-  };
-  if (!Array.isArray(data.messages) || typeof data.signature !== "string") return null;
-  return {
-    path,
-    signature: data.signature,
-    messages: data.messages,
-    entries: Array.isArray(data.entries) ? data.entries : [],
-    leafId: typeof data.leafId === "string" ? data.leafId : null,
-    total: typeof data.total === "number" ? data.total : data.messages.length,
-    start: typeof data.start === "number" ? data.start : 0,
-  };
+  return requestHistoryWindow((req) => ideRequest(req), path, before, limit);
+}
+
+function scheduleSidebarPrefetch(path: string): void {
+  historyPrefetch?.schedule(path);
+}
+
+function cancelSidebarPrefetch(path: string): void {
+  historyPrefetch?.cancel(path);
 }
 
 function updateLoadOlderButton(): void {
@@ -4182,8 +4112,7 @@ async function resumeSessionInWorkspace(path: string, folder: string): Promise<v
   };
   try {
     // optimistic paint from DOM cache / prefetched window before the pi restart
-    const prefetched = prefetchedWindows.get(path) ?? null;
-    prefetchedWindows.delete(path);
+    const prefetched = historyPrefetch?.take(path) ?? null;
     let restored = false;
     if (threadDomCache.has(path)) restored = tryRestoreThreadFromCache(path);
     let early: HistoryWindowState | null = restored ? historyWindow : null;
@@ -4339,8 +4268,7 @@ async function performSwitchSession(path: string): Promise<boolean> {
     const savedModel = info?.model;
 
     // instant switch: cached DOM (0ms) or prefetched/disk window, before RPC
-    const prefetched = prefetchedWindows.get(path) ?? null;
-    prefetchedWindows.delete(path);
+    const prefetched = historyPrefetch?.take(path) ?? null;
     let restoredFromCache = false;
     if (threadDomCache.has(path)) {
       restoredFromCache = tryRestoreThreadFromCache(path);
@@ -12298,6 +12226,13 @@ sidebarSearch = createSidebarSearchController({
   openMatch: (result, match, query) => void openSearchMatch(result, match, query),
 });
 sidebarSearch.loadCategory();
+historyPrefetch = createHistoryPrefetch({
+  request: (req) => ideRequest(req),
+  getHistoryLimit: () => historyLimit,
+  getCurrentSessionPath: () => currentSessionPath,
+  getSessions: () => sessions,
+  hasThreadDomCache: (path) => threadDomCache.has(path),
+});
 sessionActions = createSessionActions({
   rpcRequest: (command, timeoutMs) => rpcRequest(command, undefined, timeoutMs),
   ideRequest: (req, timeoutMs) => ideRequest(req, timeoutMs),
