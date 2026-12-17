@@ -15,6 +15,7 @@ import type {
   SessionSearchResult,
   SessionSearchMatch,
   SessionToolInfo,
+  ChildSessionInfo,
   DirectoryListing,
   CliFlags,
   CliFlagInfo,
@@ -120,6 +121,10 @@ import { initTemplates, type TemplatesController } from "./templates.ts";
 import { initFileTabs, type FileTabsController } from "./file-tabs.ts";
 import { initUserRail, type UserRailController } from "./user-rail.ts";
 import { showSessionGraph } from "./session-graph.ts";
+import {
+  initChildSessionViewer,
+  type ChildSessionViewerController,
+} from "./child-session-viewer.ts";
 import {
   closeInlineDialog,
   configureInlineDialogs,
@@ -2240,6 +2245,7 @@ function applyUiStrings(): void {
   els.sessionSearch.placeholder = t("searchSessions");
   els.sidebarTitle.textContent = t("sessions");
   applySidebarSearchLabels();
+  renderChildSessionsBar();
   els.sidebarNew.title = t("newSession");
   els.loadOlder.textContent = t("loadOlderMessages");
   els.filesBtn.innerHTML = folderIcon();
@@ -5153,8 +5159,98 @@ async function openSearchMatch(
   await jumpToSearchMatch(result.path, match, query);
 }
 
+let childSessions: ChildSessionInfo[] = [];
+let childSessionsFor: string | null = null;
+let childSessionsSeq = 0;
+let childSessionsTimer: number | null = null;
+let childSessionViewer: ChildSessionViewerController | null = null;
+
+function renderChildSessionsBar(): void {
+  const bar = document.getElementById("child-sessions-bar") as HTMLDivElement | null;
+  if (!bar) return;
+  const list =
+    currentSessionPath && childSessionsFor === currentSessionPath ? childSessions : [];
+  bar.hidden = list.length === 0;
+  bar.textContent = "";
+  if (list.length === 0) return;
+  const label = document.createElement("span");
+  label.className = "child-sessions-label";
+  label.textContent = `${t("childSessions")} (${list.length})`;
+  label.title = t("childSessionsHint");
+  bar.appendChild(label);
+  for (const child of list) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "child-session-chip";
+    btn.title = child.path;
+    const name = document.createElement("span");
+    name.className = "child-session-chip-name";
+    name.textContent =
+      child.name ||
+      (child.id ? `${t("childSessionUntitled")} ${child.id.slice(0, 8)}` : child.path.split(/[\\/]/).pop() || "child");
+    const meta = document.createElement("span");
+    meta.className = "child-session-chip-meta";
+    meta.textContent = [
+      child.cwd ? child.cwd.split(/[\\/]/).filter(Boolean).pop() ?? "" : "",
+      typeof child.messageCount === "number" && child.messageCount > 0
+        ? `(${child.messageCount})`
+        : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    btn.append(name);
+    if (meta.textContent) btn.appendChild(meta);
+    btn.addEventListener("click", () => childSessionViewer?.open(child));
+    bar.appendChild(btn);
+  }
+}
+
+function scheduleChildSessionsRefresh(delay = 400): void {
+  if (childSessionsTimer !== null) return;
+  childSessionsTimer = window.setTimeout(() => {
+    childSessionsTimer = null;
+    void refreshChildSessions();
+  }, delay);
+}
+
+async function refreshChildSessions(): Promise<void> {
+  const path = currentSessionPath;
+  const seq = ++childSessionsSeq;
+  if (!path) {
+    childSessions = [];
+    childSessionsFor = null;
+    renderChildSessionsBar();
+    return;
+  }
+  const res = await ideRequest({ type: "listChildSessions", parentPath: path });
+  if (seq !== childSessionsSeq || currentSessionPath !== path) return;
+  let children: ChildSessionInfo[] = [];
+  if (res?.ok && res.data && typeof res.data === "object") {
+    const raw = (res.data as { children?: unknown }).children;
+    if (Array.isArray(raw)) {
+      children = raw.filter(
+        (item): item is ChildSessionInfo =>
+          !!item &&
+          typeof item === "object" &&
+          typeof (item as { path?: unknown }).path === "string",
+      );
+    }
+  }
+  childSessions = children;
+  childSessionsFor = path;
+  renderChildSessionsBar();
+}
+
 function populateSidebar(): void {
   ensureWorkspaceGroupExpanded();
+  if (currentSessionPath !== childSessionsFor) {
+    if (childSessions.length > 0) {
+      childSessions = [];
+      renderChildSessionsBar();
+    }
+    childSessionsFor = null;
+    if (currentSessionPath) scheduleChildSessionsRefresh(120);
+  }
   filePanel?.syncWorkspace();
   fileTabs?.syncWorkspace(workspacePath);
   // whitelist: the active workspace and the current session's folder are
@@ -5471,6 +5567,7 @@ async function refreshSessionsOnce(
   if (startupRpcBlocked) return false;
   const historyLoaded = await loadHistory();
   if (!isCurrentSession(epoch)) return false;
+  scheduleChildSessionsRefresh(100);
   updateSteerPlaceholder();
   if (showResumeNotice && historyLoaded && sessionHasMessages && !working) {
     let info = currentSession();
@@ -9175,6 +9272,18 @@ function renderRpcEvent(evt: RpcEvent): void {
     trailingToolOutputs.stop();
   }
   trackWorking(evt);
+  if (
+    evt.type === "tool_execution_end" ||
+    evt.type === "message_end" ||
+    evt.type === "agent_end" ||
+    evt.type === "agent_settled" ||
+    evt.type === "turn_end" ||
+    evt.type === "entry_appended"
+  ) {
+    if (typeof scheduleChildSessionsRefresh === "function") {
+      scheduleChildSessionsRefresh(500);
+    }
+  }
   if (evt.type === "agent_start") {
     trailingToolOutputs.beginRun();
     runStopEventShown = false;
@@ -14210,6 +14319,11 @@ filePanel = initFilePanel({
 fileTabs = initFileTabs({
   request: (req) => ideRequest(req),
   getWorkspace: () => workspacePath,
+  renderMarkdown,
+  t,
+});
+childSessionViewer = initChildSessionViewer({
+  request: (req) => ideRequest(req),
   renderMarkdown,
   t,
 });

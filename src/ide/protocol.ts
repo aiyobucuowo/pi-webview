@@ -191,6 +191,7 @@ export type IdeRequest =
     }
   | { type: "listSessionTools"; workspaces?: string[]; id?: string }
   | { type: "getSessionEntryIndex"; path: string; entryId: string; id?: string }
+  | { type: "listChildSessions"; parentPath: string; id?: string }
   | { type: "getWorkspace"; id?: string }
   | { type: "getVersion"; id?: string }
   | { type: "getCliFlags"; sessionPath?: string; id?: string }
@@ -365,6 +366,16 @@ export interface SessionInfo {
   /** on-disk size in bytes of the session JSONL file */
   sizeBytes?: number;
   mtime?: number;
+}
+
+export interface ChildSessionInfo {
+  path: string;
+  id?: string;
+  name?: string;
+  cwd?: string;
+  createdAt?: string;
+  updated?: number;
+  messageCount?: number;
 }
 
 export interface SessionSearchMatch {

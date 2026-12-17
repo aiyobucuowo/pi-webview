@@ -7,6 +7,7 @@
 // broadcast between clients.
 
 import { searchSessions, listSessionTools } from "./search.ts";
+import { listChildSessions } from "./children.ts";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import {
@@ -956,6 +957,24 @@ function main(): void {
               error: `entry index failed: ${err instanceof Error ? err.message : String(err)}`,
             });
           });
+        return;
+      }
+      if (req.type === "listChildSessions") {
+        try {
+          respond(req.id ?? "", {
+            ok: true,
+            data: {
+              children: listChildSessions(
+                typeof req.parentPath === "string" ? req.parentPath : "",
+              ),
+            },
+          });
+        } catch (err) {
+          respond(req.id ?? "", {
+            ok: false,
+            error: `child sessions failed: ${err instanceof Error ? err.message : String(err)}`,
+          });
+        }
         return;
       }
       if (req.type === "getHistoryWindow") {

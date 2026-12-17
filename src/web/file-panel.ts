@@ -58,9 +58,16 @@ export function initFilePanel(deps: FilePanelDeps): FilePanelController {
   const expanded = new Set<string>();
   const childrenCache = new Map<string, WorkspaceFileEntry[]>();
   let rootPath: string | null = null;
+  let rootLoaded = false;
+  let rootLoadingFor: string | null = null;
+  let rootError: string | null = null;
+  let refreshSeq = 0;
+  let retryTimer: number | null = null;
+  let retryCount = 0;
 
   function setOpen(open: boolean): void {
     panel.hidden = !open;
+    if (!open) clearRetry();
     document.body.classList.toggle("file-panel-open", open);
     toggleBtn.classList.toggle("active", open);
     if (open) void refresh();
@@ -88,7 +95,7 @@ export function initFilePanel(deps: FilePanelDeps): FilePanelController {
     if (!rootEntries) {
       const loading = document.createElement("div");
       loading.className = "file-tree-empty";
-      loading.textContent = deps.t("loading");
+      loading.textContent = rootError ?? deps.t("loading");
       treeEl.appendChild(loading);
       return;
     }
@@ -142,26 +149,73 @@ export function initFilePanel(deps: FilePanelDeps): FilePanelController {
     return listing.entries;
   }
 
+  function clearRetry(): void {
+    if (retryTimer !== null) {
+      window.clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  }
+
+  function scheduleRetry(): void {
+    if (retryTimer !== null) return;
+    if (retryCount >= 4) return;
+    retryCount += 1;
+    retryTimer = window.setTimeout(() => {
+      retryTimer = null;
+      if (isOpen() && !rootLoaded) void refresh();
+    }, 350);
+  }
+
   async function refresh(): Promise<void> {
+    const seq = ++refreshSeq;
     const workspace = deps.getWorkspace();
     if (workspace !== rootPath) {
       rootPath = workspace;
+      rootLoaded = false;
+      rootError = null;
+      retryCount = 0;
+      clearRetry();
       expanded.clear();
       childrenCache.clear();
     }
     rootEl.textContent = rootPath ?? "";
     rootEl.title = rootPath ?? "";
     if (!rootPath) {
+      rootLoaded = true;
+      rootError = null;
+      rootLoadingFor = null;
       renderTree();
       return;
     }
     renderTree();
+    const targetRoot = rootPath;
+    rootLoadingFor = targetRoot;
     // reload already-expanded directories so the tree reflects the disk
     const toReload = [...expanded];
-    await loadDir(rootPath);
-    for (const dir of toReload) {
-      if (dir !== rootPath) await loadDir(dir);
+    const rootEntries = await loadDir(targetRoot);
+    if (seq !== refreshSeq) return;
+    rootLoadingFor = null;
+    if (!rootEntries) {
+      // The bridge may not have switched its workspace yet during an
+      // optimistic session switch. Never leave "Loading…" on screen forever:
+      // show an error and retry; syncWorkspace() also retries when called.
+      rootLoaded = false;
+      rootError = deps.t("filePanelLoadFailed");
+      renderTree();
+      scheduleRetry();
+      return;
     }
+    rootLoaded = true;
+    rootError = null;
+    retryCount = 0;
+    clearRetry();
+    for (const dir of toReload) {
+      if (dir === targetRoot) continue;
+      const listing = await loadDir(dir);
+      if (seq !== refreshSeq) return;
+      if (!listing) expanded.delete(dir);
+    }
+    if (seq !== refreshSeq) return;
     renderTree();
   }
 
@@ -188,6 +242,8 @@ export function initFilePanel(deps: FilePanelDeps): FilePanelController {
   });
 
   refreshBtn.addEventListener("click", () => {
+    retryCount = 0;
+    clearRetry();
     void refresh();
   });
   closeBtn.addEventListener("click", () => setOpen(false));
@@ -218,7 +274,16 @@ export function initFilePanel(deps: FilePanelDeps): FilePanelController {
       if (isOpen()) void refresh();
     },
     syncWorkspace: () => {
-      if (isOpen() && deps.getWorkspace() !== rootPath) void refresh();
+      if (!isOpen()) return;
+      const workspace = deps.getWorkspace();
+      if (
+        workspace !== rootPath ||
+        (!rootLoaded && workspace !== rootLoadingFor)
+      ) {
+        retryCount = 0;
+        clearRetry();
+        void refresh();
+      }
     },
     refreshLabels,
     isOpen,
