@@ -92,7 +92,7 @@ import type {
   ThemePreference,
   UpdateAvailable,
 } from "../ide/protocol.ts";
-import { currentLocale, setLocale, t, tpl, isLocaleId, type LocaleId } from "./i18n.ts";
+import { currentLocale, setLocale, t, tpl, isLocaleId } from "./i18n.ts";
 import { runtime } from "./environment.ts";
 import {
   SESSION_HISTORY_TIMEOUT_MS,
@@ -100,6 +100,7 @@ import {
   STARTUP_RPC_ATTEMPT_TIMEOUT_MS,
   STARTUP_RPC_MAX_ATTEMPTS,
   STARTUP_RPC_RETRY_DELAY_MS,
+  DEFAULT_HISTORY_LIMIT,
   sessionSwitchOutcome,
 } from "./session-routing.ts";
 import {
@@ -110,6 +111,7 @@ import {
 import { thinkingPaintDecision } from "./thinking-render.ts";
 import { openFolderBrowser } from "./folder-browser.ts";
 import { renderSessionSidebar } from "./session-sidebar.ts";
+import { attachPreferencesListeners } from "./preferences-ui.ts";
 import {
   createHistoryPrefetch,
   historyWindowKey,
@@ -1289,7 +1291,6 @@ let timeFormatPref: TimeFormat = "24";
 
 // limit of messages shown in history (resume and runtime): comes from the
 // config (historyLimit), default 120 — the user changes it in the settings
-const DEFAULT_HISTORY_LIMIT = 120;
 let historyLimit = DEFAULT_HISTORY_LIMIT;
 // notifications: `notificationsDefault` is the DEFAULT for NEW sessions
 // (global config); the CURRENT session can override it — the override lives
@@ -2306,93 +2307,6 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-for (const btn of els.themeRow.querySelectorAll<HTMLButtonElement>(".theme-btn")) {
-  btn.addEventListener("click", () => {
-    setThemePref((btn.dataset.themePref as ThemePreference | undefined) ?? "system");
-  });
-}
-
-els.palette.addEventListener("change", () => {
-  setPalettePref(normalizePalette(els.palette.value));
-});
-
-els.fontSans.addEventListener("change", () => {
-  const value = els.fontSans.value;
-  if (value === "custom") {
-    updateAppearanceControls();
-    els.fontSansCustom.focus();
-    return;
-  }
-  setFontSansPref(value === "default" ? undefined : value);
-});
-
-els.fontSansCustom.addEventListener("change", () => {
-  const stack = els.fontSansCustom.value.trim();
-  setFontSansPref(stack || undefined);
-});
-
-els.fontMono.addEventListener("change", () => {
-  const value = els.fontMono.value;
-  if (value === "custom") {
-    updateAppearanceControls();
-    els.fontMonoCustom.focus();
-    return;
-  }
-  setFontMonoPref(value === "default" ? undefined : value);
-});
-
-els.fontMonoCustom.addEventListener("change", () => {
-  const stack = els.fontMonoCustom.value.trim();
-  setFontMonoPref(stack || undefined);
-});
-
-els.fontSize.addEventListener("change", () => {
-  setFontSizePref(normalizeFontSize(els.fontSize.value));
-});
-
-els.threadWidth.addEventListener("change", () => {
-  setThreadWidthPref(normalizeThreadWidth(els.threadWidth.value));
-});
-
-els.lang.addEventListener("change", () => {
-  if (isLocaleId(els.lang.value)) {
-    setLocale(els.lang.value as LocaleId);
-    applyUiStrings();
-    transport?.send({
-      channel: "ide",
-      payload: {
-        type: "setConfig",
-        patch: { locale: currentLocale },
-        id: `cfg-${++configId}`,
-      },
-    });
-  }
-});
-
-els.timeFormat.addEventListener("change", () => {
-  timeFormatPref = els.timeFormat.value === "12" ? "12" : "24";
-  els.timeFormat.value = timeFormatPref;
-  refreshMessageTimestamps();
-  persistWebviewConfig({ timeFormat: timeFormatPref });
-});
-
-// stats bar position: applied IMMEDIATELY (the bar moves right away), then
-// persisted in the global config for the next boot
-els.statsBarPos.addEventListener("change", () => {
-  const v = els.statsBarPos.value as StatsBarPosition;
-  if (v === "above" || v === "below" || v === "topbar") {
-    applyStatsBarPosition(v);
-    persistWebviewConfig({ statsBarPosition: v });
-  }
-});
-
-els.statsBarCompact.addEventListener("change", () => {
-  applyStatsBarCompact(els.statsBarCompact.checked);
-  persistWebviewConfig({ statsBarCompact });
-});
-
-// A presentation-mode change is a hard boundary for live internal activity.
-// Existing completed DOM stays untouched; only the active chain is finalized.
 function applyAgenticThinkingPreference(enabled: boolean): void {
   if (enabled === agenticThinking) return;
   breakInternalActivityChain();
@@ -2401,105 +2315,6 @@ function applyAgenticThinkingPreference(enabled: boolean): void {
   agenticRunStartedAt = enabled && working ? performance.now() : 0;
 }
 
-els.agenticThinking.addEventListener("change", () => {
-  applyAgenticThinkingPreference(els.agenticThinking.checked);
-  persistWebviewConfig({ agenticThinking });
-});
-
-els.allowRemoteNpmUpdates.addEventListener("change", () => {
-  void (async () => {
-    if (!els.allowRemoteNpmUpdates.checked) {
-      allowRemoteNpmUpdates = false;
-      persistWebviewConfig({ allowRemoteNpmUpdates: false });
-      return;
-    }
-    // Never persist the security-sensitive opt-in before explicit confirmation.
-    els.allowRemoteNpmUpdates.checked = false;
-    els.allowRemoteNpmUpdates.disabled = true;
-    const confirmed = await showConfirm(t("settingsAllowRemoteNpmUpdatesConfirm"));
-    els.allowRemoteNpmUpdates.disabled = false;
-    if (!confirmed) return;
-    allowRemoteNpmUpdates = true;
-    els.allowRemoteNpmUpdates.checked = true;
-    persistWebviewConfig({ allowRemoteNpmUpdates: true });
-  })();
-});
-
-els.allowNpmInstallScripts.addEventListener("change", () => {
-  void (async () => {
-    if (!els.allowNpmInstallScripts.checked) {
-      dangerouslyAllowAllNpmScripts = false;
-      persistWebviewConfig({ dangerouslyAllowAllNpmScripts: false });
-      return;
-    }
-    // This bypass lets arbitrary dependency lifecycle scripts run as the user.
-    els.allowNpmInstallScripts.checked = false;
-    els.allowNpmInstallScripts.disabled = true;
-    const confirmed = await showConfirm(t("settingsAllowNpmInstallScriptsConfirm"));
-    els.allowNpmInstallScripts.disabled = false;
-    if (!confirmed) return;
-    dangerouslyAllowAllNpmScripts = true;
-    els.allowNpmInstallScripts.checked = true;
-    persistWebviewConfig({ dangerouslyAllowAllNpmScripts: true });
-  })();
-});
-
-
-
-// history limit: saved in the config and re-applied right away (truncates from the top)
-els.historyInput.addEventListener("change", () => {
-  const n = Math.max(
-    5,
-    Math.floor(Number(els.historyInput.value) || DEFAULT_HISTORY_LIMIT),
-  );
-  historyLimit = n;
-  els.historyInput.value = String(n);
-  transport?.send({
-    channel: "ide",
-    payload: {
-      type: "setConfig",
-      patch: { historyLimit: n },
-      id: `cfg-${++configId}`,
-    },
-  });
-  void loadHistory(); // re-applies the truncation to the current history
-});
-
-els.notifications.addEventListener("change", () => {
-  const v = els.notifications.value;
-  if (v !== "desktop" && v !== "vscode" && v !== "off") return;
-  notificationsDefault = v; // default for NEW sessions
-  transport?.send({
-    channel: "ide",
-    payload: {
-      type: "setConfig",
-      patch: { notifications: v },
-      id: `cfg-${++configId}`,
-    },
-  });
-});
-
-els.notificationsSession.addEventListener("change", () => {
-  const v = els.notificationsSession.value;
-  if (!currentSessionPath) return;
-  if (v === "") {
-    sessionNotificationsOverride = undefined; // follow the default again
-  } else if (v === "desktop" || v === "vscode" || v === "off") {
-    sessionNotificationsOverride = v;
-  } else {
-    return;
-  }
-  currentSessionSettings = {
-    ...currentSessionSettings,
-    ...(sessionNotificationsOverride
-      ? { notifications: sessionNotificationsOverride }
-      : {}),
-  };
-  if (!sessionNotificationsOverride) delete currentSessionSettings.notifications;
-  persistCurrentSessionSettings();
-});
-
-watchThemeChanges(() => applyTheme(themePref));
 
 // --- sessions (dropdown) -----------------------------------------------------
 
@@ -12209,6 +12024,83 @@ configureCollapseFooterUi({
   scrollToBottom,
 });
 observeChatBlocks(els.thread);
+attachPreferencesListeners({
+  els: {
+    themeRow: els.themeRow,
+    palette: els.palette,
+    fontSans: els.fontSans,
+    fontSansCustom: els.fontSansCustom,
+    fontMono: els.fontMono,
+    fontMonoCustom: els.fontMonoCustom,
+    fontSize: els.fontSize,
+    threadWidth: els.threadWidth,
+    lang: els.lang,
+    timeFormat: els.timeFormat,
+    statsBarPos: els.statsBarPos,
+    statsBarCompact: els.statsBarCompact,
+    agenticThinking: els.agenticThinking,
+    allowRemoteNpmUpdates: els.allowRemoteNpmUpdates,
+    allowNpmInstallScripts: els.allowNpmInstallScripts,
+    historyInput: els.historyInput,
+    notifications: els.notifications,
+    notificationsSession: els.notificationsSession,
+  },
+  persistConfig: (patch) => persistWebviewConfig(patch as Partial<UserConfig>),
+  setThemePref,
+  setPalettePref,
+  setFontSansPref,
+  setFontMonoPref,
+  setFontSizePref,
+  setThreadWidthPref,
+  normalizeFontSize,
+  normalizeThreadWidth,
+  updateAppearanceControls,
+  applyUiStrings,
+  applyStatsBarPosition,
+  applyStatsBarCompact,
+  getStatsBarCompact: () => statsBarCompact,
+  applyAgenticThinkingPreference,
+  getAgenticThinking: () => agenticThinking,
+  setAllowRemoteNpmUpdates: (value) => {
+    allowRemoteNpmUpdates = value;
+  },
+  setDangerouslyAllowAllNpmScripts: (value) => {
+    dangerouslyAllowAllNpmScripts = value;
+  },
+  setHistoryLimit: (value) => {
+    historyLimit = value;
+  },
+  loadHistory,
+  setNotificationsDefault: (value) => {
+    notificationsDefault = value;
+  },
+  changeSessionNotifications: (value) => {
+    if (!currentSessionPath) return;
+    if (value === "") {
+      sessionNotificationsOverride = undefined;
+    } else if (value === "desktop" || value === "vscode" || value === "off") {
+      sessionNotificationsOverride = value;
+    } else {
+      return;
+    }
+    currentSessionSettings = {
+      ...currentSessionSettings,
+      ...(sessionNotificationsOverride
+        ? { notifications: sessionNotificationsOverride }
+        : {}),
+    };
+    if (!sessionNotificationsOverride) delete currentSessionSettings.notifications;
+    persistCurrentSessionSettings();
+  },
+  refreshMessageTimestamps,
+  setTimeFormatPref: (value) => {
+    timeFormatPref = value;
+  },
+  showConfirm: (message) => showConfirm(message),
+  watchThemeChanges,
+  applyTheme,
+  getThemePref: () => themePref,
+});
 sidebarSearch = createSidebarSearchController({
   input: els.sidebarSearch,
   categorySelect: els.sidebarSearchCategory,

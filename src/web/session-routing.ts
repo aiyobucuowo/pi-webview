@@ -3,6 +3,7 @@ import type { RuntimeMode } from "./environment.ts";
 // Switching can reload a large session and its extensions, especially on
 // Windows. The default 10s RPC timeout is too short for this operation.
 export const SESSION_SWITCH_TIMEOUT_MS = 90_000;
+export const DEFAULT_HISTORY_LIMIT = 120;
 export const SESSION_HISTORY_TIMEOUT_MS = 90_000;
 export const STARTUP_RPC_ATTEMPT_TIMEOUT_MS = 3_000;
 export const STARTUP_RPC_RETRY_DELAY_MS = 1_500;
