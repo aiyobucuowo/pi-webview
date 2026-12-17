@@ -4,7 +4,7 @@
 // No plugin-specific paths or tool names are involved.
 
 import { closeSync, openSync, readSync, readdirSync, statSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, join, relative } from "node:path";
 import type { ChildSessionInfo } from "../ide/protocol.ts";
 import { samePath } from "../ide/paths.ts";
 import {
@@ -120,6 +120,14 @@ export function listChildSessions(
   const byKey = new Map<string, Candidate>();
   for (const path of files) {
     if (samePath(path, parentPath)) continue;
+    // Fork/clone/new sessions live as top-level files directly inside a
+    // project folder (<root>/--project--/<id>.jsonl) and are regular sessions
+    // in the sidebar. Spawned child sessions are stored nested deeper (for
+    // example <root>/--project--/<parent>/<run>/run-0/session.jsonl).
+    // Excluding top-level project files keeps fork/clone out of this list.
+    const relativePath = relative(dir, path);
+    const parts = relativePath.split(/[\\/]/).filter(Boolean);
+    if (parts.length <= 2) continue;
     const header = readHeader(path);
     if (!header) continue;
     const declaredParent =

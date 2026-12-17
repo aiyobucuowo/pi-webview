@@ -58,11 +58,19 @@ test("listChildSessions discovers children generically through parentSession", (
       parentSession: parentPath,
       timestamp: "2026-12-17T09:05:00.000Z",
     });
-    // second child
-    writeSession(join(project, "child2.jsonl"), {
+    // second child (nested)
+    mkdirSync(join(project, "parent-child2", "run-0"), { recursive: true });
+    writeSession(join(project, "parent-child2", "run-0", "session.jsonl"), {
       id: "child-2",
       parentSession: parentPath,
       timestamp: "2026-12-17T09:06:00.000Z",
+    });
+    // fork/clone: top-level project session with the same parentSession must
+    // not be mistaken for a spawned child session
+    writeSession(join(project, "2026-12-17T09-07-00-000Z_fork-id.jsonl"), {
+      id: "fork-id",
+      parentSession: parentPath,
+      timestamp: "2026-12-17T09:07:00.000Z",
     });
     // unrelated session must not be returned
     writeSession(join(root, "--other--", "other.jsonl"), { id: "other", parentSession: null });

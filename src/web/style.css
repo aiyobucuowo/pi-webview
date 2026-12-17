@@ -5401,12 +5401,12 @@ mark.search-hit {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  padding: 6px 16px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-}
-body.file-tab-active .child-sessions-bar {
-  display: none;
+  width: 100%;
+  max-width: var(--thread-max-width);
+  box-sizing: border-box;
+  margin: 0 auto 6px;
+  padding: 0 2px;
+  background: transparent;
 }
 .child-sessions-label {
   color: var(--fg-tertiary);
