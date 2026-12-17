@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { findChatSearchMatches, nextChatSearchIndex } from "../src/web/chat-search.ts";
+import {
+  findChatSearchMatches,
+  nextChatSearchIndex,
+  parseChatSearchQuery,
+} from "../src/web/chat-search.ts";
 import { searchIcon } from "../src/web/icons.ts";
 import { LOCALES } from "../src/web/i18n.ts";
 
@@ -90,4 +94,34 @@ test("chat search has localized labels in both languages and an accessible icon"
   assert.match(searchIcon(), /^<svg/);
   assert.match(searchIcon(), /currentColor/);
   assert.match(searchIcon(), /aria-hidden="true"/);
+});
+
+test("chat search parses @category and @tool filters", () => {
+  const bash = parseChatSearchQuery("@bash pnpm test");
+  assert.equal(bash.text, "pnpm test");
+  assert.deepEqual([...bash.categories], ["tool"]);
+  assert.deepEqual([...bash.tools], ["bash"]);
+
+  const union = parseChatSearchQuery("@user @assistant 帧 内");
+  assert.equal(union.text, "帧 内");
+  assert.deepEqual([...union.categories].sort(), ["assistant", "user"]);
+  assert.equal(union.tools.size, 0);
+
+  const plugin = parseChatSearchQuery("@visual_explainer render");
+  assert.equal(plugin.text, "render");
+  assert.deepEqual([...plugin.tools], ["visual_explainer"]);
+
+  const anyTool = parseChatSearchQuery("@tool pwd");
+  assert.equal(anyTool.text, "pwd");
+  assert.ok(anyTool.categories.has("tool"));
+  assert.equal(anyTool.tools.size, 0);
+
+  const reset = parseChatSearchQuery("@bash @all foo");
+  assert.equal(reset.text, "foo");
+  assert.equal(reset.categories.size, 0);
+  assert.equal(reset.tools.size, 0);
+
+  const literal = parseChatSearchQuery("user@host");
+  assert.equal(literal.text, "user@host");
+  assert.equal(literal.categories.size, 0);
 });

@@ -28,66 +28,142 @@ export function nextChatSearchIndex(
   return (current + step + count) % count;
 }
 
+export interface ChatSearchQuery {
+  /** literal text to find (leading @category tokens removed) */
+  text: string;
+  /** categories: user / assistant / tool (any tool) */
+  categories: Set<"user" | "assistant" | "tool">;
+  /** specific tool names (lowercase) */
+  tools: Set<string>;
+}
+
+/** Parses leading `@user`, `@assistant`, `@tool`, `@bash`, `@<plugin tool>`
+ *  tokens. Any unknown @name is treated as a tool name so plugin-defined tools
+ *  work without configuration. Multiple tokens are OR-ed. */
+export function parseChatSearchQuery(raw: string): ChatSearchQuery {
+  const categories = new Set<"user" | "assistant" | "tool">();
+  const tools = new Set<string>();
+  let rest = raw.trim();
+  while (rest.startsWith("@")) {
+    const match = /^@([A-Za-z0-9_.:-]+)(?:\s+|$)/.exec(rest);
+    if (!match) break;
+    const token = (match[1] ?? "").toLowerCase();
+    if (token === "all") {
+      categories.clear();
+      tools.clear();
+    } else if (token === "user" || token === "assistant" || token === "tool") {
+      categories.add(token);
+    } else if (token === "tools") {
+      categories.add("tool");
+    } else if (token.startsWith("tool:")) {
+      categories.add("tool");
+      const name = token.slice("tool:".length);
+      if (name) tools.add(name);
+    } else {
+      categories.add("tool");
+      tools.add(token);
+    }
+    rest = rest.slice(match[0].length).trimStart();
+  }
+  return { text: rest.trim(), categories, tools };
+}
+
 interface TextPart {
   node: Text;
   start: number;
   end: number;
 }
 
-/** Keep inline markdown contiguous, but never join separate messages. */
-export function collectChatSearchRanges(root: HTMLElement, query: string): Range[] {
+function collectElementRanges(
+  element: Element,
+  query: string,
+  skipSelector?: string,
+): Range[] {
   const ranges: Range[] = [];
-  if (!query.trim()) return ranges;
-  for (const message of root.children) {
-    let text = "";
-    const parts: TextPart[] = [];
-    const visit = (node: Node): void => {
-      if (node.nodeType === Node.TEXT_NODE) {
-        const value = node.textContent ?? "";
-        parts.push({
-          node: node as Text,
-          start: text.length,
-          end: text.length + value.length,
-        });
-        text += value;
-        return;
-      }
-      if (!(node instanceof HTMLElement)) return;
-      if (
-        node.matches(
-          "button, input, textarea, select, script, style, template, .collapse-footer, [hidden], [aria-hidden='true']",
-        )
+  let text = "";
+  const parts: TextPart[] = [];
+  const visit = (node: Node): void => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const value = node.textContent ?? "";
+      parts.push({
+        node: node as Text,
+        start: text.length,
+        end: text.length + value.length,
+      });
+      text += value;
+      return;
+    }
+    if (!(node instanceof HTMLElement)) return;
+    if (skipSelector && node.matches(skipSelector)) return;
+    if (
+      node.matches(
+        "button, input, textarea, select, script, style, template, .collapse-footer, [hidden], [aria-hidden='true']",
       )
-        return;
-      const style = getComputedStyle(node);
-      if (style.display === "none" || style.visibility === "hidden") return;
-      const block = !["inline", "inline-block", "contents"].includes(style.display);
-      if (block || node.tagName === "BR") text += "\n";
-      for (const child of node.childNodes) {
-        // Closed details and lazy thinking bodies are searched once expanded.
-        if (
-          node instanceof HTMLDetailsElement &&
-          !node.open &&
-          child !== node.querySelector(":scope > summary")
-        )
-          continue;
-        visit(child);
-      }
-      if (block) text += "\n";
-    };
-    visit(message);
-    let partIndex = 0;
-    for (const match of findChatSearchMatches(text, query)) {
-      while (parts[partIndex] && parts[partIndex]!.end <= match.start) partIndex++;
-      const first = parts[partIndex];
-      let endIndex = partIndex;
-      while (parts[endIndex] && parts[endIndex]!.end < match.end) endIndex++;
-      const last = parts[endIndex];
-      if (!first || !last) continue;
-      const range = document.createRange();
-      range.setStart(first.node, Math.max(0, match.start - first.start));
-      range.setEnd(last.node, match.end - last.start);
-      ranges.push(range);
+    )
+      return;
+    const style = getComputedStyle(node);
+    if (style.display === "none" || style.visibility === "hidden") return;
+    const block = !["inline", "inline-block", "contents"].includes(style.display);
+    if (block || node.tagName === "BR") text += "\n";
+    for (const child of node.childNodes) {
+      // Closed details and lazy thinking bodies are searched once expanded.
+      if (
+        node instanceof HTMLDetailsElement &&
+        !node.open &&
+        child !== node.querySelector(":scope > summary")
+      )
+        continue;
+      visit(child);
+    }
+    if (block) text += "\n";
+  };
+  visit(element);
+  let partIndex = 0;
+  for (const match of findChatSearchMatches(text, query)) {
+    while (parts[partIndex] && parts[partIndex]!.end <= match.start) partIndex++;
+    const first = parts[partIndex];
+    let endIndex = partIndex;
+    while (parts[endIndex] && parts[endIndex]!.end < match.end) endIndex++;
+    const last = parts[endIndex];
+    if (!first || !last) continue;
+    const range = document.createRange();
+    range.setStart(first.node, Math.max(0, match.start - first.start));
+    range.setEnd(last.node, match.end - last.start);
+    ranges.push(range);
+  }
+  return ranges;
+}
+
+/** Keep inline markdown contiguous, but never join separate messages.
+ *  Leading @category tokens filter which message/tool segments are searched. */
+export function collectChatSearchRanges(root: HTMLElement, rawQuery: string): Range[] {
+  const parsed = parseChatSearchQuery(rawQuery);
+  if (!parsed.text) return [];
+  const filtersActive = parsed.categories.size > 0 || parsed.tools.size > 0;
+  if (!filtersActive) {
+    const ranges: Range[] = [];
+    for (const message of root.children) {
+      if (!(message instanceof HTMLElement)) continue;
+      ranges.push(...collectElementRanges(message, parsed.text));
+    }
+    return ranges;
+  }
+  const ranges: Range[] = [];
+  if (parsed.categories.has("user")) {
+    for (const el of root.querySelectorAll<HTMLElement>(".msg.user")) {
+      ranges.push(...collectElementRanges(el, parsed.text, ".tool-card"));
+    }
+  }
+  if (parsed.categories.has("assistant")) {
+    for (const el of root.querySelectorAll<HTMLElement>(".msg.assistant")) {
+      ranges.push(...collectElementRanges(el, parsed.text, ".tool-card"));
+    }
+  }
+  if (parsed.categories.has("tool") || parsed.tools.size > 0) {
+    for (const card of root.querySelectorAll<HTMLElement>(".tool-card")) {
+      const name = (card.dataset.toolName ?? "").toLowerCase();
+      if (!parsed.categories.has("tool") && !parsed.tools.has(name)) continue;
+      ranges.push(...collectElementRanges(card, parsed.text));
     }
   }
   return ranges;
@@ -116,6 +192,9 @@ export class ChatSearch {
     "chat-search-count",
   ) as HTMLSpanElement;
   private readonly hint = document.getElementById("chat-search-hint") as HTMLDivElement;
+  private readonly suggest = document.getElementById(
+    "chat-search-suggest",
+  ) as HTMLDivElement;
   private readonly previous = document.getElementById(
     "chat-search-prev",
   ) as HTMLButtonElement;
@@ -131,6 +210,10 @@ export class ChatSearch {
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
   private previousFocus: HTMLElement | null = null;
   private fallbackRange: Range | null = null;
+  private suggestions: string[] = [];
+  private suggestionIndex = 0;
+  private suggestionReplaceStart = -1;
+  private suggestionReplaceEnd = -1;
 
   private readonly options: ChatSearchOptions;
 
@@ -149,7 +232,13 @@ export class ChatSearch {
     this.closeButton.addEventListener("click", () => this.close(true));
     this.previous.addEventListener("click", () => this.navigate(-1));
     this.next.addEventListener("click", () => this.navigate(1));
-    this.input.addEventListener("input", () => this.refresh(true));
+    this.input.addEventListener("input", () => {
+      this.updateSuggestions();
+      this.refresh(true);
+    });
+    this.input.addEventListener("blur", () => {
+      window.setTimeout(() => this.hideSuggestions(), 120);
+    });
     document.addEventListener("keydown", (event) => this.onKeyDown(event), true);
   }
 
@@ -194,6 +283,7 @@ export class ChatSearch {
   close(restoreFocus = false): void {
     if (!this.isOpen) return;
     this.bar.hidden = true;
+    this.hideSuggestions();
     this.trigger.setAttribute("aria-expanded", "false");
     this.observer.disconnect();
     if (this.refreshTimer !== null) clearTimeout(this.refreshTimer);
@@ -235,15 +325,126 @@ export class ChatSearch {
       !event.altKey &&
       !event.shiftKey &&
       event.key.toLowerCase() === "f";
+    const inInput = this.isOpen && event.target === this.input;
+    const suggestOpen = inInput && this.suggestions.length > 0;
     const close = this.isOpen && event.key === "Escape";
-    const navigate = this.isOpen && event.target === this.input && event.key === "Enter";
-    if ((!find && !close && !navigate) || this.modalOpen()) return;
+    const navigate = inInput && event.key === "Enter";
+    if (find) {
+      if (this.modalOpen()) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      this.open();
+      return;
+    }
+    if (suggestOpen) {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        this.suggestionIndex =
+          (this.suggestionIndex + step + this.suggestions.length) % this.suggestions.length;
+        this.renderSuggestions();
+        return;
+      }
+      if ((event.key === "Enter" || event.key === "Tab") && !event.shiftKey) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        this.acceptSuggestion(this.suggestions[this.suggestionIndex] ?? this.suggestions[0]!);
+        return;
+      }
+    }
+    if ((!close && !navigate) || this.modalOpen()) return;
     event.preventDefault();
     // Escape must close find, never reach the global agent STOP handler.
     event.stopImmediatePropagation();
-    if (find) this.open();
-    else if (close) this.close(true);
-    else this.navigate(event.shiftKey ? -1 : 1);
+    if (close) {
+      if (this.suggestions.length > 0) {
+        this.hideSuggestions();
+        return;
+      }
+      this.close(true);
+    } else this.navigate(event.shiftKey ? -1 : 1);
+  }
+
+  private availableCategories(): string[] {
+    const tools = new Set<string>();
+    for (const card of this.options.root.querySelectorAll<HTMLElement>(".tool-card")) {
+      const name = card.dataset.toolName?.trim();
+      if (name) tools.add(name);
+    }
+    const ordered = ["user", "assistant", "tool"];
+    for (const name of [...tools].sort((a, b) => a.localeCompare(b))) {
+      const lower = name.toLowerCase();
+      if (!ordered.includes(lower)) ordered.push(lower);
+    }
+    return ordered;
+  }
+
+  private updateSuggestions(): void {
+    if (!this.isOpen) return;
+    const value = this.input.value;
+    const caret = this.input.selectionStart ?? value.length;
+    const before = value.slice(0, caret);
+    const match = /(^|\s)@([A-Za-z0-9_.:-]*)$/.exec(before);
+    if (!match) {
+      this.hideSuggestions();
+      return;
+    }
+    const typed = match[2] ?? "";
+    const prefix = typed.toLowerCase();
+    const tokenStart = before.length - typed.length - 1;
+    const tokenEnd = caret;
+    const all = this.availableCategories();
+    const filtered = all.filter((name) => name.startsWith(prefix));
+    if (filtered.length === 0) {
+      this.hideSuggestions();
+      return;
+    }
+    this.suggestions = filtered;
+    this.suggestionIndex = Math.min(this.suggestionIndex, filtered.length - 1);
+    this.suggestionReplaceStart = tokenStart;
+    this.suggestionReplaceEnd = tokenEnd;
+    this.renderSuggestions();
+  }
+
+  private renderSuggestions(): void {
+    this.suggest.textContent = "";
+    this.suggest.hidden = this.suggestions.length === 0;
+    this.suggestions.forEach((name, index) => {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = "chat-search-suggest-item";
+      item.classList.toggle("active", index === this.suggestionIndex);
+      item.textContent = `@${name}`;
+      item.addEventListener("mousedown", (event) => event.preventDefault());
+      item.addEventListener("click", () => this.acceptSuggestion(name));
+      this.suggest.appendChild(item);
+    });
+  }
+
+  private hideSuggestions(): void {
+    this.suggestions = [];
+    this.suggestionIndex = 0;
+    this.suggestionReplaceStart = -1;
+    this.suggestionReplaceEnd = -1;
+    if (this.suggest && !this.suggest.hidden) {
+      this.suggest.hidden = true;
+      this.suggest.textContent = "";
+    }
+  }
+
+  private acceptSuggestion(name: string): void {
+    const value = this.input.value;
+    const start = this.suggestionReplaceStart >= 0 ? this.suggestionReplaceStart : value.length;
+    const end =
+      this.suggestionReplaceEnd >= 0 ? this.suggestionReplaceEnd : value.length;
+    const inserted = `@${name} `;
+    this.input.value = value.slice(0, start) + inserted + value.slice(end);
+    const caret = start + inserted.length;
+    this.input.setSelectionRange(caret, caret);
+    this.hideSuggestions();
+    this.input.focus({ preventScroll: true });
+    this.refresh(true);
   }
 
   private refresh(reset: boolean): void {
@@ -282,7 +483,8 @@ export class ChatSearch {
   }
 
   private updateCount(): void {
-    this.count.textContent = !this.input.value.trim()
+    const parsed = parseChatSearchQuery(this.input.value);
+    this.count.textContent = !parsed.text
       ? ""
       : this.ranges.length === 0
         ? t("chatSearchNoResults")

@@ -5319,3 +5319,28 @@ mark.search-hit {
     box-shadow: 0 0 0 2px transparent;
   }
 }
+
+/* --- chat search category suggestions --- */
+.chat-search-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: var(--thread-max-width);
+  margin: 5px auto 0;
+}
+.chat-search-suggest-item {
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--fg-secondary);
+  font-family: var(--font-mono, monospace);
+  font-size: calc(11px * var(--font-scale, 1));
+  cursor: pointer;
+}
+.chat-search-suggest-item:hover,
+.chat-search-suggest-item.active {
+  border-color: var(--accent);
+  color: var(--accent-text);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
