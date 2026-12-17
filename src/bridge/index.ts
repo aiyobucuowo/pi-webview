@@ -1030,12 +1030,19 @@ function main(): void {
         return;
       }
       if (req.type === "listSessions") {
-        // ALL mode: the webview sends NO workspace → list EVERY project folder
-        // (the old `req.workspace ?? workspaceDir` fallback filtered to the
-        // current folder even in ALL mode). With a workspace → filter to it.
-        const sessions = req.workspace
-          ? listSessions(undefined, req.workspace)
-          : listSessions(undefined);
+        // The webview sends the open workspace whitelist (or a single
+        // workspace); without either, every project folder is listed (used by
+        // the session relationship graph on demand).
+        const whitelist = Array.isArray(req.workspaces)
+          ? req.workspaces.filter(
+              (entry): entry is string => typeof entry === "string" && !!entry.trim(),
+            )
+          : undefined;
+        const sessions = whitelist
+          ? listSessions(undefined, undefined, whitelist)
+          : req.workspace
+            ? listSessions(undefined, req.workspace)
+            : listSessions(undefined);
         respond(req.id ?? "", {
           ok: true,
           data: { sessions, workspace: workspaceDir },

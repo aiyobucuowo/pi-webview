@@ -180,7 +180,7 @@ export type IdeRequest =
   | { type: "storeSession"; path: string; id?: string }
   | { type: "openNewChat"; id?: string }
   | { type: "getBalance"; provider: string; id?: string; baseUrl?: string }
-  | { type: "listSessions"; workspace?: string; id?: string }
+  | { type: "listSessions"; workspace?: string; workspaces?: string[]; id?: string }
   | { type: "getWorkspace"; id?: string }
   | { type: "getVersion"; id?: string }
   | { type: "getCliFlags"; sessionPath?: string; id?: string }

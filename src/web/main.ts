@@ -2469,6 +2469,7 @@ async function closeWorkspace(path: string): Promise<void> {
     openWorkspaces = remaining;
     persistWebviewConfig({ openWorkspaces });
     populateSessionMenu();
+    void refreshSessions();
     return;
   }
   // closing the active workspace: move to another open workspace first
@@ -4397,7 +4398,7 @@ function populateSessionMenu(): void {
     // if it is NEW it is already represented by the highlighted action row above
     const list = [...sessions].filter(
       (s) =>
-        (!s.cwd || isWorkspaceOpen(s.cwd)) &&
+        isWorkspaceOpen(s.cwd) &&
         (filterMode === "all" ||
           !workspacePath ||
           (!!s.cwd && samePath(s.cwd, workspacePath))),
@@ -4887,9 +4888,16 @@ async function refreshSessionsOnce(
       }
     }
   }
-  // always fetch every workspace: the sidebar shows all folders grouped and
-  // the dropdown filters client-side when needed
-  const list = await ideRequest({ type: "listSessions" });
+  // whitelist: only ask the bridge for sessions of the open workspaces (closed
+  // workspaces are never scanned or rendered)
+  const wantedWorkspaces = [...new Set([
+    ...(workspacePath ? [workspacePath] : []),
+    ...openWorkspaces,
+  ])];
+  const list = await ideRequest({
+    type: "listSessions",
+    workspaces: wantedWorkspaces,
+  });
   if (!isCurrentSession(epoch)) return false;
   if (list?.ok) {
     const data = list.data as SessionListResult | undefined;

@@ -35,6 +35,7 @@ export function defaultSessionDir(): string {
 export function listSessions(
   dir: string = defaultSessionDir(),
   workspace?: string,
+  workspaces?: string[],
 ): SessionInfo[] {
   let projectDirs: string[];
   try {
@@ -50,6 +51,11 @@ export function listSessions(
   if (workspace) {
     const matching = projectDirs.filter((d) => projectFolderMatches(d, workspace));
     if (matching.length > 0) projectDirs = matching;
+  } else if (workspaces) {
+    // whitelist mode: only scan folders of the open workspaces, never the rest
+    projectDirs = projectDirs.filter((d) =>
+      workspaces.some((target) => projectFolderMatches(d, target)),
+    );
   }
 
   const out: SessionInfo[] = [];
@@ -65,7 +71,9 @@ export function listSessions(
     for (const f of files) {
       if (!f.endsWith(".jsonl")) continue;
       const path = join(projPath, f);
-      const info = getSessionInfo(path);
+      const cached = getSessionInfo(path);
+      const info =
+        !cached.cwd && decodedWorkspace ? { ...cached, cwd: decodedWorkspace } : cached;
       // Filter by workspace using Windows path semantics when appropriate.
       // The cwd header is authoritative when folder-name encoding differs.
       if (

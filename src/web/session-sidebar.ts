@@ -97,7 +97,7 @@ export function renderSessionSidebar(opts: SessionSidebarRenderOptions): void {
 
   const searching = opts.query.trim().length > 0;
   for (const [key, items] of groups) {
-    if (key && !opts.openWorkspaces.has(key)) continue;
+    if (!key || !opts.openWorkspaces.has(key)) continue;
     const name = sessionDirectoryName(key) || "…";
     const isCurrent = !!opts.workspacePath && !!key && samePath(key, opts.workspacePath);
     // searching always reveals matching groups
