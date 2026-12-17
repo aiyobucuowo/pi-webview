@@ -156,6 +156,7 @@ import {
   resolveBrowserExtensionBridgeUrl,
   setBrowserServerUrl,
 } from "../adapters/browser/runtime.ts";
+import "katex/dist/katex.min.css";
 import { renderMarkdown } from "./markdown.ts";
 import { copyWithSelection, installChatLinks } from "./chat-links.ts";
 import {
@@ -307,6 +308,7 @@ import {
   speechWaveformIcon,
   stopIcon,
   attachFileIcon,
+  agenticMetricIcon,
   newChatIcon,
   thinkingBlocksIcon,
   arrowUpIcon,
@@ -1393,7 +1395,7 @@ let statsBarPosition: StatsBarPosition = "above";
 /** truncation or multi-line wrapping, independent from placement */
 let statsBarCompact = true;
 /** global display preference: group each agent run's thoughts and tools */
-let agenticThinking = false;
+let agenticThinking = true;
 /** explicit security opt-in used only by the Webview-triggered update child */
 let allowRemoteNpmUpdates = false;
 /** dangerous opt-in that lets every dependency install script execute */
@@ -5779,9 +5781,10 @@ function disposeAgenticCountItem(item: HTMLElement): void {
 }
 
 function renderAgenticThinkingSummary(root: HTMLElement): void {
+  const waitingOnly = root.dataset.waitingOnly === "true";
   const label = root.querySelector<HTMLElement>(".agentic-thinking-label");
   if (label) {
-    label.textContent = t(agenticHeaderLabelKey(root.dataset.waitingOnly === "true"));
+    label.textContent = waitingOnly ? t(agenticHeaderLabelKey(true)) : "";
   }
   const summary = root.querySelector<HTMLElement>(".agentic-thinking-counts");
   if (!summary) return;
@@ -5806,6 +5809,9 @@ function renderAgenticThinkingSummary(root: HTMLElement): void {
     if (!item) {
       item = document.createElement("span");
       item.dataset.agenticMetric = metric;
+      const icon = document.createElement("span");
+      icon.className = "agentic-thinking-count-icon";
+      icon.innerHTML = agenticMetricIcon(metric);
       const name = document.createElement("span");
       name.className = "agentic-thinking-count-name";
       const value = document.createElement("strong");
@@ -5813,12 +5819,16 @@ function renderAgenticThinkingSummary(root: HTMLElement): void {
       const number = document.createElement("span");
       number.className = "agentic-thinking-count-number";
       value.appendChild(number);
-      item.append(name, value);
+      item.append(icon, name, value);
       summary.appendChild(item);
     }
     item.className = `agentic-thinking-count agentic-thinking-count-${agenticMetricVisualState(progress)}`;
     const name = item.querySelector<HTMLElement>(".agentic-thinking-count-name");
     if (name) name.textContent = t(AGENTIC_LABELS[metric]);
+    item.title = `${t(AGENTIC_LABELS[metric])}: ${progress.count}${
+      progress.errors > 0 ? ` (${t("agenticCountHasErrors")})` : ""
+    }`;
+    item.setAttribute("aria-label", item.title);
     const value = item.querySelector<HTMLElement>(".agentic-thinking-count-value");
     const number = value?.querySelector<HTMLElement>(".agentic-thinking-count-number");
     if (number) updateAgenticCountNumber(root, number, progress.count);
@@ -6147,7 +6157,7 @@ let thinkingExpansionOverride: boolean | null = null;
 let thinkingChatKey: string | null = null;
 
 function thinkingBlocksExpandedByDefault(): boolean {
-  return thinkingExpansionOverride ?? !hideThinkingBlock;
+  return thinkingExpansionOverride ?? false;
 }
 
 function thinkingBodies(): HTMLElement[] {
@@ -7028,12 +7038,33 @@ function addCopyButton(container: HTMLElement, text: CopyTextSource): HTMLButton
 }
 
 // transforms the marked <pre> into the unique code-block pattern (header + copy)
+const CODE_LINE_NUMBER_LIMIT = 2000;
+
+function addCodeLineNumbers(code: HTMLElement): void {
+  if (code.querySelector(".code-line")) return;
+  const raw = code.textContent ?? "";
+  const lines = raw.split("\n");
+  if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
+  if (lines.length > CODE_LINE_NUMBER_LIMIT) return;
+  const fragment = document.createDocumentFragment();
+  for (let index = 0; index < lines.length; index += 1) {
+    const span = document.createElement("span");
+    span.className = "code-line";
+    span.textContent = lines[index] || " ";
+    fragment.appendChild(span);
+    if (index < lines.length - 1) fragment.appendChild(document.createTextNode("\n"));
+  }
+  code.textContent = "";
+  code.appendChild(fragment);
+}
+
 function enhanceCodeBlocks(container: HTMLElement): void {
   for (const pre of Array.from(container.querySelectorAll("pre"))) {
     if (pre.parentElement?.classList.contains("code-block")) continue;
     const code = pre.querySelector("code");
     const lang =
       code?.className.match(/language-(\w+)/)?.[1] ?? code?.dataset.lang ?? "code";
+    const copyText = pre.textContent ?? "";
     const wrapper = document.createElement("div");
     wrapper.className = "code-block";
     const header = document.createElement("div");
@@ -7042,9 +7073,10 @@ function enhanceCodeBlocks(container: HTMLElement): void {
     label.className = "code-label";
     label.textContent = lang;
     header.append(label);
-    addCopyButton(header, pre.textContent ?? "");
+    addCopyButton(header, copyText);
     pre.parentElement?.insertBefore(wrapper, pre);
     wrapper.append(header, pre);
+    if (code) addCodeLineNumbers(code);
   }
 }
 

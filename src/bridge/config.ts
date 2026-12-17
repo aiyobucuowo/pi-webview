@@ -31,7 +31,7 @@ export const DEFAULT_CONFIG: UserConfig = {
   historyLimit: 120,
   statsBarPosition: "above",
   timeFormat: "24",
-  agenticThinking: false,
+  agenticThinking: true,
   allowRemoteNpmUpdates: false,
   dangerouslyAllowAllNpmScripts: false,
   speechToText: { ...DEFAULT_SPEECH_TO_TEXT_CONFIG },

@@ -1997,11 +1997,21 @@ header {
 .agentic-thinking-head {
   display: flex;
   align-items: center;
-  gap: 9px;
-  min-height: 30px;
-  padding: 4px 10px;
+  gap: 7px;
+  min-height: 26px;
+  padding: 3px 10px;
   cursor: pointer;
   user-select: none;
+}
+.agentic-thinking-head::before {
+  content: "▸";
+  flex: 0 0 auto;
+  font-size: calc(9px * var(--font-scale, 1));
+  color: var(--fg-tertiary);
+  transition: transform var(--transition);
+}
+.agentic-thinking-head[aria-expanded="true"]::before {
+  transform: rotate(90deg);
 }
 .agentic-thinking-head:hover {
   background: var(--hover);
@@ -2013,29 +2023,48 @@ header {
 .agentic-thinking-label {
   flex: 0 0 auto;
   color: var(--fg-secondary);
-  font-size: calc(12.5px * var(--font-scale, 1));
+  font-size: calc(12px * var(--font-scale, 1));
   font-weight: 600;
+}
+.agentic-thinking-label:empty {
+  display: none;
 }
 .agentic-thinking-counts {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
+  gap: 4px;
   min-width: 0;
   color: var(--fg-tertiary);
-  font-size: calc(11.5px * var(--font-scale, 1));
+  font-size: calc(11px * var(--font-scale, 1));
 }
 .agentic-thinking-count {
   display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fg-tertiary) 10%, transparent);
   white-space: nowrap;
 }
-.agentic-thinking-count::before {
-  content: "";
+.agentic-thinking-count-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+.agentic-thinking-count-icon svg {
+  display: block;
+  width: 12px;
+  height: 12px;
+}
+.agentic-thinking-count-name {
+  position: absolute;
   width: 1px;
-  height: 11px;
-  margin: 0 8px;
-  background: var(--border);
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 .agentic-thinking-count strong {
   color: var(--fg-secondary);
@@ -2482,6 +2511,37 @@ pre code {
   font-family: var(--font-mono);
   font-size: calc(12.5px * var(--font-scale, 1));
   color: var(--fg-tertiary);
+}
+.code-block pre code {
+  counter-reset: code-line;
+}
+.code-line {
+  display: inline;
+}
+.code-line::before {
+  counter-increment: code-line;
+  content: counter(code-line);
+  display: inline-block;
+  width: 2em;
+  margin-right: 0.9em;
+  text-align: right;
+  color: var(--fg-tertiary);
+  opacity: 0.55;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.math-block {
+  margin: 8px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.katex-display {
+  margin: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.katex {
+  font-size: 1.05em;
 }
 .code-block pre {
   margin: 0;

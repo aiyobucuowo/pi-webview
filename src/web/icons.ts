@@ -19,6 +19,24 @@ export function trustIcon(kind: TrustIconKind): string {
   return `<svg viewBox="0 0 24 24" fill="currentColor" width="15" height="15" aria-hidden="true">${WARN}</svg>`;
 }
 
+// Compact metric icons for the grouped activity block (thought / read / write /
+// bash / other tools).
+const AGENTIC_ICONS: Record<string, string> = {
+  thought:
+    '<path d="M9 21h6v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z"/>',
+  read: '<path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/>',
+  write:
+    '<path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a.996.996 0 000-1.41l-2.34-2.34a.996.996 0 00-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/>',
+  bash: '<path d="M20 4H4c-1.11 0-2 .89-2 2v12c0 1.1.89 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.11-.89-2-2-2zm0 14H4V8h16v10zM6 10l2.5 2.5L6 15v-1.5l1-1-1-1V10zm4 4h6v1.5h-6V14z"/>',
+  tools:
+    '<path d="M22.7 19l-9.1-9.1c.9-2.3.4-5-1.5-6.9-2-2-5-2.4-7.4-1.3L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1.1-1.4z"/>',
+};
+
+export function agenticMetricIcon(metric: string): string {
+  const path = AGENTIC_ICONS[metric] ?? AGENTIC_ICONS.tools;
+  return `<svg viewBox="0 0 24 24" fill="currentColor" width="12" height="12" aria-hidden="true">${path}</svg>`;
+}
+
 // Material "arrow_upward" (send)
 const SEND = '<path d="M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8-8 8z"/>';
 
