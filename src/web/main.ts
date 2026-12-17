@@ -78,6 +78,8 @@ import {
   FONT_SANS_PRESETS,
   FONT_MONO_PRESETS,
   isPresetFont,
+  normalizeFontSize,
+  DEFAULT_FONT_SIZE,
 } from "./appearance.ts";
 import type {
   StatsBarPosition,
@@ -334,8 +336,12 @@ const els = {
   sidebarNew: document.getElementById("sidebar-new") as HTMLButtonElement,
   sidebarCollapse: document.getElementById("sidebar-collapse") as HTMLButtonElement,
   sidebarSearch: document.getElementById("sidebar-search") as HTMLInputElement,
-  sidebarFilters: document.getElementById("sidebar-filters") as HTMLDivElement,
   sidebarSessions: document.getElementById("sidebar-sessions") as HTMLDivElement,
+  sidebarResizer: document.getElementById("sidebar-resizer") as HTMLDivElement,
+  switchIndicator: document.getElementById("switch-indicator") as HTMLDivElement,
+  switchIndicatorText: document.getElementById(
+    "switch-indicator-text",
+  ) as HTMLSpanElement,
   sidebarBackdrop: document.getElementById("sidebar-backdrop") as HTMLDivElement,
   sidebarToggle: document.getElementById("btn-sidebar") as HTMLButtonElement,
   settingsBtn: document.getElementById("btn-settings") as HTMLButtonElement,
@@ -588,6 +594,10 @@ const els = {
   fontMonoCustom: document.getElementById(
     "settings-font-mono-custom",
   ) as HTMLInputElement,
+  fontSize: document.getElementById("settings-font-size") as HTMLInputElement,
+  fontSizeLabel: document.getElementById(
+    "settings-font-size-label",
+  ) as HTMLLabelElement,
   newChat: document.getElementById("btn-new-chat") as HTMLButtonElement,
   thinkingBlocks: document.getElementById("btn-thinking-blocks") as HTMLButtonElement,
   thread: document.getElementById("thread") as HTMLElement,
@@ -722,6 +732,8 @@ function updateStatus(): void {
 // boot loader: covers the UI until connection and initial data are ready
 function hideBootLoader(): void {
   els.bootLoader.hidden = true;
+  els.switchIndicator.hidden = true;
+  loadingInline = false;
 }
 
 // --- session loading (boot / session switch / pi restart) -------------------
@@ -732,6 +744,9 @@ function hideBootLoader(): void {
 // pi exposes no "extensions done" event, the quiet period is the only
 // reliable signal. A max wait is the safety net against endless loading.
 let sessionLoading = false;
+/** session switch: keep the previous chat visible and show a small inline
+ *  indicator instead of the full-screen boot overlay */
+let loadingInline = false;
 let sessionEpoch = 0;
 let sessionMetadataReady = false;
 let sessionStatsReady = false;
@@ -795,7 +810,7 @@ const LOADING_QUIET_MS = 1500; // logs silence that ends the loading
 const LOADING_MAX_MS = 30000; // default safety net, extended for large sessions
 const LOADING_LOG_CAP = 200; // lines kept in the box
 
-function beginSessionLoading(maxWaitMs = LOADING_MAX_MS): void {
+function beginSessionLoading(maxWaitMs = LOADING_MAX_MS, inline = false): void {
   invalidateSessionRecovery();
   sessionMetadataReady = false;
   sessionStatsReady = false;
@@ -816,7 +831,10 @@ function beginSessionLoading(maxWaitMs = LOADING_MAX_MS): void {
   interactiveHistoryRetryInFlight = false;
   historyLoadFailed = false;
   loadingLogs.length = 0;
-  els.bootLoader.hidden = awaitingInteractive || blockedAtStart;
+  loadingInline = inline;
+  els.bootLoader.hidden = awaitingInteractive || blockedAtStart || inline;
+  els.switchIndicator.hidden = !inline || awaitingInteractive || blockedAtStart;
+  els.switchIndicatorText.textContent = t("loading");
   els.bootLoaderText.textContent = t("loading");
   els.bootLoaderLogs.hidden = true;
   els.bootLoaderLogs.textContent = "";
@@ -829,7 +847,7 @@ function beginSessionLoading(maxWaitMs = LOADING_MAX_MS): void {
 }
 
 function revealInteractiveDuringLoading(id: string | undefined): void {
-  if (!sessionLoading && els.bootLoader.hidden) return;
+  if (!sessionLoading && els.bootLoader.hidden && els.switchIndicator.hidden) return;
   loadingInteractivePending = true;
   loadingInteractiveRequestId = id;
   loadingHadInteractiveRequest = true;
@@ -925,6 +943,8 @@ function endSessionLoading(): void {
   els.bootLoaderLogs.hidden = true;
   els.bootLoaderLogs.textContent = "";
   els.bootLoader.hidden = true;
+  els.switchIndicator.hidden = true;
+  loadingInline = false;
   flushPendingReleaseReminderCards();
   updateSendButton();
 }
@@ -1347,6 +1367,7 @@ let palettePref: PaletteId = "warm";
 /** font preferences: preset id or raw CSS font-family stack */
 let fontSansPref: string | undefined;
 let fontMonoPref: string | undefined;
+let fontSizePref: number = DEFAULT_FONT_SIZE;
 // clock format of the transcript timestamps: global preference, 24-hour default
 let timeFormatPref: TimeFormat = "24";
 
@@ -2087,7 +2108,12 @@ function updateThemeButtons(): void {
 }
 
 function applyAppearancePrefs(): void {
-  applyAppearance({ palette: palettePref, fontSans: fontSansPref, fontMono: fontMonoPref });
+  applyAppearance({
+    palette: palettePref,
+    fontSans: fontSansPref,
+    fontMono: fontMonoPref,
+    fontSize: fontSizePref,
+  });
 }
 
 function updateAppearanceControls(): void {
@@ -2100,6 +2126,14 @@ function updateAppearanceControls(): void {
   els.fontMono.value = monoPreset ? (fontMonoPref ?? "default") : "custom";
   els.fontMonoCustomRow.hidden = monoPreset;
   els.fontMonoCustom.value = monoPreset ? "" : (fontMonoPref ?? "");
+  els.fontSize.value = String(fontSizePref);
+}
+
+function setFontSizePref(size: number): void {
+  fontSizePref = normalizeFontSize(size);
+  applyAppearancePrefs();
+  updateAppearanceControls();
+  persistWebviewConfig({ fontSize: fontSizePref });
 }
 
 function setPalettePref(palette: PaletteId): void {
@@ -2193,6 +2227,8 @@ function applyUiStrings(): void {
   els.fontMonoCustomOpt.textContent = t("settingsFontCustom");
   els.fontMonoCustomLabel.textContent = t("settingsFontMonoCustom");
   els.fontMonoCustom.placeholder = t("settingsFontCustomHint");
+  els.fontSizeLabel.textContent = t("settingsFontSize");
+  els.fontSize.title = t("settingsFontSize");
   updateAppearanceControls();
   els.timeFormatLabel.textContent = t("timeFormat");
   els.timeFormat.title = t("timeFormat");
@@ -2420,6 +2456,7 @@ async function requestConfig(): Promise<void> {
       typeof cfg.fontSans === "string" && cfg.fontSans ? cfg.fontSans : undefined;
     fontMonoPref =
       typeof cfg.fontMono === "string" && cfg.fontMono ? cfg.fontMono : undefined;
+    fontSizePref = normalizeFontSize(cfg.fontSize);
     applyAppearancePrefs();
     updateAppearanceControls();
     timeFormatPref = cfg.timeFormat === "12" ? "12" : "24";
@@ -2479,6 +2516,7 @@ function handleIdeResponse(res: IdeResponse): void {
       typeof cfg.fontSans === "string" && cfg.fontSans ? cfg.fontSans : undefined;
     fontMonoPref =
       typeof cfg.fontMono === "string" && cfg.fontMono ? cfg.fontMono : undefined;
+    fontSizePref = normalizeFontSize(cfg.fontSize);
     applyAppearancePrefs();
     updateAppearanceControls();
     timeFormatPref = cfg.timeFormat === "12" ? "12" : "24";
@@ -3231,18 +3269,6 @@ els.sidebarSessions.addEventListener("click", (e) => {
   }
 });
 
-els.sidebarFilters.addEventListener("click", (e) => {
-  const btn = (e.target as HTMLElement).closest<HTMLButtonElement>(".filter-btn");
-  if (!btn) return;
-  if (btn.dataset.action === "browse") {
-    void changeWorkspace();
-    return;
-  }
-  if (!btn.dataset.role) return;
-  filterMode = btn.dataset.role === "all" ? "all" : "folder";
-  void refreshSessions();
-});
-
 els.sidebarSearch.addEventListener("input", () => populateSidebar());
 
 els.sidebarNew.addEventListener("click", () => {
@@ -3488,6 +3514,12 @@ async function pickSession(path: string): Promise<void> {
   // Same emptiness test as the folder button: no message means the session was
   // never started, so a cross-workspace pick needs no decision.
   const currentIsEmpty = !sessionHasMessages && isNewSession(currentSession());
+  // standalone: picking a session of another workspace resumes it directly in
+  // its own folder (no chooser dialog, no page reload)
+  if (crossWorkspace && session?.cwd && runtime.mode === "standalone" && !persistentSession) {
+    await resumeSessionInWorkspace(path, session.cwd);
+    return;
+  }
   const strategy = sessionPickStrategy(runtime.mode, crossWorkspace, currentIsEmpty);
   if (strategy === "switch") {
     // Route a remote pick through the authenticated handshake to adopt an
@@ -3581,6 +3613,10 @@ els.fontMono.addEventListener("change", () => {
 els.fontMonoCustom.addEventListener("change", () => {
   const stack = els.fontMonoCustom.value.trim();
   setFontMonoPref(stack || undefined);
+});
+
+els.fontSize.addEventListener("change", () => {
+  setFontSizePref(normalizeFontSize(els.fontSize.value));
 });
 
 els.lang.addEventListener("change", () => {
@@ -3934,7 +3970,7 @@ function beginSessionTransition(maxWaitMs = LOADING_MAX_MS): boolean {
   if (switchingSession) return false;
   switchingSession = true;
   els.sessionMenu.hidden = true;
-  beginSessionLoading(maxWaitMs);
+  beginSessionLoading(maxWaitMs, true);
   return true;
 }
 
@@ -4107,7 +4143,12 @@ function populateSessionMenu(): void {
   } else {
     // the current session may not be in the list (just created, not saved);
     // if it is NEW it is already represented by the highlighted action row above
-    const list = [...sessions];
+    const list = [...sessions].filter(
+      (s) =>
+        filterMode === "all" ||
+        !workspacePath ||
+        (!!s.cwd && samePath(s.cwd, workspacePath)),
+    );
     if (
       currentSessionPath &&
       !currentIsNew &&
@@ -4209,34 +4250,96 @@ function initSidebarState(): void {
   setSidebarOpen(open, false);
 }
 
+const SIDEBAR_WIDTH_KEY = "pi-webview-sidebar-width";
+const SIDEBAR_MIN_WIDTH = 180;
+const SIDEBAR_MAX_WIDTH = 520;
+const SIDEBAR_DEFAULT_WIDTH = 252;
+
+function applySidebarWidth(width: number): number {
+  const clamped = Math.min(
+    SIDEBAR_MAX_WIDTH,
+    Math.max(SIDEBAR_MIN_WIDTH, Math.round(width)),
+  );
+  document.documentElement.style.setProperty("--sidebar-width", `${clamped}px`);
+  return clamped;
+}
+
+function initSidebarWidth(): void {
+  try {
+    const raw = localStorage.getItem(SIDEBAR_WIDTH_KEY);
+    if (raw !== null) {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed)) applySidebarWidth(parsed);
+    }
+  } catch {
+    // localStorage unavailable
+  }
+}
+
+function initSidebarResizer(): void {
+  els.sidebarResizer.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    els.sidebarResizer.setPointerCapture(e.pointerId);
+    els.sidebarResizer.classList.add("dragging");
+    document.body.classList.add("sidebar-resizing");
+    const startX = e.clientX;
+    const startWidth = els.sidebar.getBoundingClientRect().width;
+    const move = (ev: PointerEvent): void => {
+      applySidebarWidth(startWidth + (ev.clientX - startX));
+    };
+    const up = (ev: PointerEvent): void => {
+      els.sidebarResizer.releasePointerCapture?.(ev.pointerId);
+      els.sidebarResizer.classList.remove("dragging");
+      document.body.classList.remove("sidebar-resizing");
+      els.sidebarResizer.removeEventListener("pointermove", move);
+      els.sidebarResizer.removeEventListener("pointerup", up);
+      els.sidebarResizer.removeEventListener("pointercancel", up);
+      try {
+        localStorage.setItem(
+          SIDEBAR_WIDTH_KEY,
+          String(Math.round(els.sidebar.getBoundingClientRect().width)),
+        );
+      } catch {
+        // localStorage unavailable
+      }
+    };
+    els.sidebarResizer.addEventListener("pointermove", move);
+    els.sidebarResizer.addEventListener("pointerup", up);
+    els.sidebarResizer.addEventListener("pointercancel", up);
+  });
+  els.sidebarResizer.addEventListener("dblclick", () => {
+    applySidebarWidth(SIDEBAR_DEFAULT_WIDTH);
+    try {
+      localStorage.removeItem(SIDEBAR_WIDTH_KEY);
+    } catch {
+      // localStorage unavailable
+    }
+  });
+}
+
 function populateSidebar(): void {
   renderSessionSidebar({
     listEl: els.sidebarSessions,
-    filtersEl: els.sidebarFilters,
     sessions,
     currentPath: currentSessionPath,
     currentSession: currentSession(),
     currentIsNew: !!currentSessionPath && isNewSession(currentSession()),
     workspacePath,
-    workspaceLabel,
-    filterMode,
     query: els.sidebarSearch.value,
     locale: currentLocale,
     labels: {
       sessions: t("sessions"),
       newSession: t("newSession"),
-      all: t("all"),
       noSessions: t("noSessions"),
       noOptions: t("noOptions"),
       renameSession: t("renameSession"),
       deleteSession: t("deleteSession"),
-      chooseFolder: t("chooseFolder"),
     },
     displayLabel: sessionDisplayLabel,
     labelFor: sessionLabel,
     relativeTime,
-    icons: { folder: folderIcon(), pencil: pencilIcon(), trash: trashIcon() },
-    showBrowse: !runtime.isVsCode && !runtime.isIDE,
+    icons: { pencil: pencilIcon(), trash: trashIcon() },
   });
 }
 
@@ -4482,11 +4585,9 @@ async function refreshSessionsOnce(
       }
     }
   }
-  const ws = filterMode === "folder" ? workspacePath : undefined;
-  const list = await ideRequest({
-    type: "listSessions",
-    ...(ws ? { workspace: ws } : {}),
-  });
+  // always fetch every workspace: the sidebar shows all folders grouped and
+  // the dropdown filters client-side when needed
+  const list = await ideRequest({ type: "listSessions" });
   if (!isCurrentSession(epoch)) return false;
   if (list?.ok) {
     const data = list.data as SessionListResult | undefined;
@@ -4777,7 +4878,6 @@ async function resumeSessionInWorkspace(path: string, folder: string): Promise<v
     workspacePath = workspace;
     workspaceLabel = workspace.split(/[\\/]/).pop() ?? "";
     currentSessionPath = path;
-    els.thread.textContent = "";
     sessionHasMessages = false;
     await refreshSessions(true);
     historyLoaded = true;
@@ -4993,7 +5093,7 @@ async function performSwitchSession(path: string): Promise<boolean> {
     renderNativeQueues([], []);
     currentSessionPath = path;
     persistSessionPath();
-    els.thread.textContent = "";
+    // keep the previous thread visible until the new history is rendered
     // Refresh get_state after the switch. pi already restored the saved model.
     if (!(await refreshSessions(true))) return false;
     // A model removed from models.json cannot be restored by pi: the switch must
@@ -12312,6 +12412,8 @@ function renderDemo(): void {
 applyTheme(themePref);
 applyAppearancePrefs();
 initSidebarState();
+initSidebarWidth();
+initSidebarResizer();
 configureInlineDialogs({
   addMsg,
   enhanceCodeBlocks,

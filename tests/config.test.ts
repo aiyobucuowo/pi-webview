@@ -60,6 +60,7 @@ test("ConfigStore: default, patch e persistenza", () => {
     assert.deepEqual(onDisk, {
       theme: "dark",
       palette: "warm",
+      fontSize: 14,
       historyLimit: 120,
       statsBarPosition: "above",
       timeFormat: "24",

@@ -8,32 +8,26 @@ import { createSessionItemText, filterSessions, sessionDirectoryName } from "./s
 export interface SessionSidebarLabels {
   sessions: string;
   newSession: string;
-  all: string;
   noSessions: string;
   noOptions: string;
   renameSession: string;
   deleteSession: string;
-  chooseFolder: string;
 }
 
 export interface SessionSidebarRenderOptions {
   listEl: HTMLElement;
-  filtersEl: HTMLElement;
   sessions: SessionInfo[];
   currentPath: string | null;
   currentSession?: SessionInfo;
   currentIsNew: boolean;
   workspacePath: string | null;
-  workspaceLabel: string;
-  filterMode: "folder" | "all";
   query: string;
   locale: string;
   labels: SessionSidebarLabels;
   displayLabel: (s: SessionInfo) => string;
   labelFor: (s: SessionInfo) => string;
   relativeTime: (ms?: number) => string;
-  icons: { folder: string; pencil: string; trash: string };
-  showBrowse: boolean;
+  icons: { pencil: string; trash: string };
 }
 
 function groupHeader(name: string): HTMLElement {
@@ -44,34 +38,8 @@ function groupHeader(name: string): HTMLElement {
 }
 
 export function renderSessionSidebar(opts: SessionSidebarRenderOptions): void {
-  const { listEl, filtersEl, labels } = opts;
+  const { listEl, labels } = opts;
   listEl.textContent = "";
-  filtersEl.textContent = "";
-
-  // filter toggle: current folder | all
-  const folderBtn = document.createElement("button");
-  folderBtn.type = "button";
-  folderBtn.className = "filter-btn";
-  folderBtn.dataset.role = "folder";
-  folderBtn.textContent = `./${opts.workspaceLabel || "…"}`;
-  folderBtn.classList.toggle("active", opts.filterMode === "folder");
-  const allBtn = document.createElement("button");
-  allBtn.type = "button";
-  allBtn.className = "filter-btn";
-  allBtn.dataset.role = "all";
-  allBtn.textContent = labels.all;
-  allBtn.classList.toggle("active", opts.filterMode === "all");
-  filtersEl.append(folderBtn);
-  if (opts.showBrowse) {
-    const browseBtn = document.createElement("button");
-    browseBtn.type = "button";
-    browseBtn.className = "filter-btn folder-browse";
-    browseBtn.title = labels.chooseFolder;
-    browseBtn.dataset.action = "browse";
-    browseBtn.innerHTML = opts.icons.folder;
-    filtersEl.append(browseBtn);
-  }
-  filtersEl.append(allBtn);
 
   // new session row
   const newBtn = document.createElement("button");
@@ -116,12 +84,17 @@ export function renderSessionSidebar(opts: SessionSidebarRenderOptions): void {
     return;
   }
 
+  // always grouped by workspace, so sessions of several folders coexist
   let lastGroup: string | null = null;
   for (const s of filtered) {
     if (opts.currentIsNew && s.path === opts.currentPath) continue;
-    const groupName = sessionDirectoryName(s.cwd) || opts.workspaceLabel || "…";
-    if (opts.filterMode === "all" && groupName !== lastGroup) {
-      listEl.appendChild(groupHeader(groupName));
+    const groupName = sessionDirectoryName(s.cwd) || "…";
+    if (groupName !== lastGroup) {
+      const head = document.createElement("div");
+      head.className = "sidebar-group-title";
+      head.textContent = groupName;
+      head.title = s.cwd ?? "";
+      listEl.appendChild(head);
       lastGroup = groupName;
     }
     const item = document.createElement("div");
@@ -130,9 +103,7 @@ export function renderSessionSidebar(opts: SessionSidebarRenderOptions): void {
     item.classList.toggle("active", s.path === opts.currentPath);
     item.classList.toggle(
       "in-workspace",
-      opts.filterMode === "all" &&
-        !!opts.workspacePath &&
-        samePath(s.cwd, opts.workspacePath),
+      !!opts.workspacePath && !!s.cwd && samePath(s.cwd, opts.workspacePath),
     );
     const main = document.createElement("button");
     main.type = "button";

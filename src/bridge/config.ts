@@ -23,6 +23,7 @@ import { getTrust } from "./trust.ts";
 export const DEFAULT_CONFIG: UserConfig = {
   theme: "dark",
   palette: "warm",
+  fontSize: 14,
   historyLimit: 120,
   statsBarPosition: "above",
   timeFormat: "24",
@@ -89,6 +90,12 @@ function normalizeTimeFormat(value: unknown): TimeFormat {
   return value === "12" ? "12" : "24";
 }
 
+function normalizeFontSize(value: unknown): number {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return 14;
+  return Math.min(24, Math.max(10, Math.round(n)));
+}
+
 function normalizePalette(value: unknown): PaletteId {
   return value === "cool" || value === "terminal" || value === "warm"
     ? value
@@ -139,6 +146,7 @@ export class ConfigStore {
         ...DEFAULT_CONFIG,
         ...parsed,
         palette: normalizePalette(parsed.palette),
+        fontSize: normalizeFontSize(parsed.fontSize),
         timeFormat: normalizeTimeFormat(parsed.timeFormat),
         speechToText: normalizeSpeechToTextConfig(parsed.speechToText),
       };

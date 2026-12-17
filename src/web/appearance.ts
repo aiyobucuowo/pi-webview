@@ -45,10 +45,19 @@ export function isPresetFont(
   return !pref || Object.prototype.hasOwnProperty.call(presets, pref);
 }
 
+export const DEFAULT_FONT_SIZE = 14;
+
+export function normalizeFontSize(value: unknown): number {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return DEFAULT_FONT_SIZE;
+  return Math.min(24, Math.max(10, Math.round(n)));
+}
+
 export interface AppearancePrefs {
   palette?: unknown;
   fontSans?: string;
   fontMono?: string;
+  fontSize?: unknown;
 }
 
 export function applyAppearance(prefs: AppearancePrefs): void {
@@ -56,4 +65,8 @@ export function applyAppearance(prefs: AppearancePrefs): void {
   root.dataset.palette = normalizePalette(prefs.palette);
   root.style.setProperty("--font-sans", resolveFontStack(prefs.fontSans, FONT_SANS_PRESETS));
   root.style.setProperty("--font-mono", resolveFontStack(prefs.fontMono, FONT_MONO_PRESETS));
+  root.style.setProperty(
+    "--font-scale",
+    String(normalizeFontSize(prefs.fontSize) / DEFAULT_FONT_SIZE),
+  );
 }

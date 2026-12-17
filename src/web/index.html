@@ -44,8 +44,14 @@
           spellcheck="false"
         />
       </div>
-      <div id="sidebar-filters" class="session-filters"></div>
       <div id="sidebar-sessions" class="session-items sidebar-sessions"></div>
+      <div
+        id="sidebar-resizer"
+        class="sidebar-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        title="Trascina per ridimensionare"
+      ></div>
     </aside>
     <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
     <div id="app-main">
@@ -238,6 +244,19 @@
               type="text"
               spellcheck="false"
               autocomplete="off"
+            />
+          </div>
+          <div class="settings-row">
+            <label id="settings-font-size-label" for="settings-font-size">
+              Testo (px)
+            </label>
+            <input
+              id="settings-font-size"
+              class="field-number"
+              type="number"
+              min="10"
+              max="24"
+              step="1"
             />
           </div>
           <div class="settings-row">
@@ -531,6 +550,10 @@
          Let text selection focus the chat instead of restoring the composer and
          clearing the selection. A negative tabindex adds no extra Tab stop. -->
     <main id="messages" aria-live="polite" tabindex="-1">
+      <div id="switch-indicator" class="switch-indicator" hidden>
+        <span class="spinner"></span>
+        <span id="switch-indicator-text">Caricamento…</span>
+      </div>
       <div id="thread" class="thread"></div>
       <button
         id="scroll-bottom"

@@ -426,6 +426,7 @@
     "settingsFontCustom": "Personalizzato…",
     "settingsFontSansCustom": "Font interfaccia personalizzato",
     "settingsFontMonoCustom": "Font codice personalizzato",
-    "settingsFontCustomHint": "Stack CSS font-family, es. \"JetBrains Mono\", monospace"
+    "settingsFontCustomHint": "Stack CSS font-family, es. \"JetBrains Mono\", monospace",
+    "settingsFontSize": "Dimensione testo (px)"
   }
 }

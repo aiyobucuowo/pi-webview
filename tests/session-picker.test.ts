@@ -228,6 +228,6 @@ test("picker wiring uses the shared filter and vertically stacked, muted subtitl
   assert.match(textRule, /min-width: 0/);
   assert.ok(directoryRule);
   assert.match(directoryRule, /color: var\(--fg-tertiary\)/);
-  assert.match(directoryRule, /font-size: 12px/);
+  assert.match(directoryRule, /font-size: calc\(12px \* var\(--font-scale, 1\)\)/);
   assert.match(directoryRule, /text-overflow: ellipsis/);
 });

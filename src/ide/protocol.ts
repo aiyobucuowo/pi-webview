@@ -457,6 +457,8 @@ export interface UserConfig {
   fontSans?: string;
   /** code/mono font preference: preset id ("default" | "system") or a raw CSS font-family stack */
   fontMono?: string;
+  /** base UI text size in px (default 14, range 10-24) */
+  fontSize?: number;
   locale?: LocaleId;
   /** max number of messages shown in history (resume and runtime) */
   historyLimit?: number;

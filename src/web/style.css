@@ -21,6 +21,8 @@
   --radius-md: 8px;
   --radius-lg: 12px;
   --thread-max-width: 56rem;
+  --font-scale: 1;
+  --sidebar-width: 252px;
   --transition: 120ms ease;
 }
 
@@ -199,7 +201,7 @@ body {
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font-sans);
-  font-size: 14px;
+  font-size: calc(14px * var(--font-scale, 1));
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   transition:
@@ -225,7 +227,7 @@ body {
 
 button {
   font-family: var(--font-sans);
-  font-size: 15px;
+  font-size: calc(15px * var(--font-scale, 1));
 }
 
 
@@ -238,7 +240,8 @@ button {
   flex-direction: column;
 }
 .session-sidebar {
-  flex: 0 0 252px;
+  flex: 0 0 var(--sidebar-width, 252px);
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -257,7 +260,7 @@ body:not(.sidebar-open) .session-sidebar {
 }
 .sidebar-title {
   flex: 1 1 auto;
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -278,7 +281,7 @@ body:not(.sidebar-open) .session-sidebar {
 }
 .sidebar-group-title {
   padding: 10px 8px 4px;
-  font-size: 10.5px;
+  font-size: calc(10.5px * var(--font-scale, 1));
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--fg-tertiary);
@@ -301,13 +304,34 @@ body:not(.sidebar-open) .session-sidebar {
   flex: 0 0 auto;
   margin-right: 4px;
 }
+.sidebar-resizer {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 5;
+  touch-action: none;
+}
+.sidebar-resizer:hover,
+.sidebar-resizer.dragging {
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+body.sidebar-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
 @media (max-width: 860px) {
+  .sidebar-resizer {
+    display: none;
+  }
   .session-sidebar {
     position: fixed;
     top: 0;
     left: 0;
     bottom: 0;
-    width: 272px;
+    width: min(var(--sidebar-width, 252px), 86vw);
     z-index: 80;
     box-shadow: 0 0 32px rgb(0 0 0 / 0.5);
   }
@@ -347,7 +371,7 @@ header {
 .header-actions .chat-search-trigger {
   gap: 4px;
   padding-inline: 6px;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   white-space: nowrap;
 }
 .chat-search-trigger[aria-expanded="true"] {
@@ -364,7 +388,7 @@ header {
   border-bottom: 1px solid var(--border);
   color: var(--warn);
   background: var(--surface);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
 }
 .session-recovery-notice > span {
   flex: 1 1 220px;
@@ -393,7 +417,7 @@ header {
   background: var(--input-bg);
   color: var(--fg);
   font: inherit;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
 }
 #chat-search-input:focus {
   outline: 1px solid var(--accent);
@@ -402,14 +426,14 @@ header {
 .chat-search-count {
   flex: 0 0 auto;
   color: var(--fg-secondary);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   font-variant-numeric: tabular-nums;
 }
 .chat-search-hint {
   max-width: var(--thread-max-width);
   margin: 4px auto 0;
   color: var(--fg-tertiary);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
 }
 ::highlight(chat-search-matches) {
   background-color: #ffe082;
@@ -462,7 +486,7 @@ header {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 5px 9px;
-  font-size: 13.5px;
+  font-size: calc(13.5px * var(--font-scale, 1));
   font-weight: 500;
   cursor: pointer;
   outline: none;
@@ -518,7 +542,7 @@ header {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   cursor: pointer;
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale, 1));
   font-weight: 600;
   text-align: left;
   white-space: nowrap;
@@ -641,7 +665,7 @@ header {
 .session-item-label {
   flex: 1;
   min-width: 0;
-  font-size: 13.5px;
+  font-size: calc(13.5px * var(--font-scale, 1));
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -649,7 +673,7 @@ header {
 .session-item-directory {
   min-width: 0;
   color: var(--fg-tertiary);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
@@ -658,13 +682,13 @@ header {
 .session-item-meta {
   flex: 0 0 auto;
   color: var(--fg-tertiary);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   font-variant-numeric: tabular-nums;
 }
 .session-empty {
   padding: 10px 12px;
   color: var(--fg-tertiary);
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
 }
 .session-item.new-session {
   color: var(--accent-text);
@@ -678,7 +702,7 @@ header {
 }
 .session-item.new-session .session-item-meta {
   color: inherit;
-  font-size: 14px;
+  font-size: calc(14px * var(--font-scale, 1));
 }
 /* settings panel (gear) */
 .settings-row {
@@ -687,7 +711,7 @@ header {
   justify-content: space-between;
   gap: 12px;
   min-width: 0;
-  font-size: 13.5px;
+  font-size: calc(13.5px * var(--font-scale, 1));
   color: var(--fg);
 }
 /* 4 blocks in the settings dialog (Info / Webview / pi.dev / CLI flags):
@@ -697,7 +721,7 @@ header {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.4px;
@@ -717,7 +741,7 @@ header {
   border-left: 2px solid var(--border);
 }
 .settings-subsection-title {
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--font-scale, 1));
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.4px;
@@ -725,7 +749,7 @@ header {
   margin-bottom: 6px;
 }
 .settings-note {
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   color: var(--fg-tertiary);
   margin-bottom: 8px;
   line-height: 1.45;
@@ -759,7 +783,7 @@ header {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   color: var(--fg-secondary);
   background: var(--input-bg);
   border: 1px solid var(--border);
@@ -796,7 +820,7 @@ header {
   gap: 6px;
 }
 .hidden-status-empty {
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   color: var(--fg-tertiary);
 }
 .hidden-status-restore {
@@ -810,7 +834,7 @@ header {
   background: var(--surface);
   color: var(--fg-secondary);
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   cursor: pointer;
 }
 .hidden-status-restore:hover,
@@ -833,11 +857,11 @@ header {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 4px 8px;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
 }
 .btn-primary {
   padding: 5px 16px;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   font-weight: 600;
   color: var(--accent-fg);
   background: var(--accent-solid);
@@ -854,7 +878,7 @@ header {
   cursor: default;
 }
 .settings-hint {
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--font-scale, 1));
   color: var(--fg-tertiary);
 }
 .settings-row label {
@@ -864,7 +888,7 @@ header {
 }
 .settings-version {
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   color: var(--accent-text);
 }
 .field-select {
@@ -873,7 +897,7 @@ header {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 4px 8px;
-  font-size: 13.5px;
+  font-size: calc(13.5px * var(--font-scale, 1));
   cursor: pointer;
   outline: none;
 }
@@ -899,7 +923,7 @@ header {
   color: var(--fg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  font-size: 13.5px;
+  font-size: calc(13.5px * var(--font-scale, 1));
   cursor: pointer;
   outline: none;
 }
@@ -953,7 +977,7 @@ header {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 4px 8px;
-  font-size: 13.5px;
+  font-size: calc(13.5px * var(--font-scale, 1));
   outline: none;
 }
 .field-number:focus {
@@ -974,7 +998,7 @@ header {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   cursor: pointer;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   transition:
     background-color var(--transition),
     border-color var(--transition);
@@ -1000,7 +1024,7 @@ header {
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   cursor: pointer;
-  font-size: 14px;
+  font-size: calc(14px * var(--font-scale, 1));
   transition:
     background-color var(--transition),
     color var(--transition);
@@ -1102,6 +1126,29 @@ header {
   flex: 1 1 auto;
   overflow-y: auto;
 }
+.switch-indicator {
+  position: sticky;
+  top: 10px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  margin: 10px auto 0;
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-elevated);
+  color: var(--fg-secondary);
+  font-size: calc(12px * var(--font-scale, 1));
+  pointer-events: none;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.25);
+}
+.switch-indicator .spinner {
+  width: 12px;
+  height: 12px;
+  border-width: 2px;
+}
 .thread {
   width: min(100% - 2rem, var(--thread-max-width));
   margin-inline: auto;
@@ -1129,7 +1176,7 @@ header {
 .msg-time {
   align-self: flex-end;
   margin-top: 2px;
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   line-height: 1.4;
   color: var(--text-muted, var(--muted));
   opacity: 0;
@@ -1161,7 +1208,7 @@ header {
   white-space: pre-wrap;
   word-break: break-word;
   text-align: left;
-  font-size: 13.5px;
+  font-size: calc(13.5px * var(--font-scale, 1));
 }
 /* bubble for messages injected from ANOTHER session (custom role,
    e.g. session-control send) — collapsible card like the tools: one row with
@@ -1189,7 +1236,7 @@ header {
 }
 .session-card summary::before {
   content: "▶";
-  font-size: 9px;
+  font-size: calc(9px * var(--font-scale, 1));
   color: var(--fg-tertiary);
   transition: transform var(--transition);
 }
@@ -1202,13 +1249,13 @@ header {
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   color: var(--accent-text);
-  font-size: 10.5px;
+  font-size: calc(10.5px * var(--font-scale, 1));
   font-weight: 600;
 }
 .session-preview {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale, 1));
   color: var(--fg-secondary);
   white-space: nowrap;
   overflow: hidden;
@@ -1217,7 +1264,7 @@ header {
 .session-body {
   padding: 8px 12px 10px;
   border-top: 1px solid color-mix(in srgb, var(--accent) 20%, var(--border));
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   color: var(--fg);
   overflow-x: auto;
 }
@@ -1229,7 +1276,7 @@ header {
 /* system notifications (e.g. extension command responses): BOX, not a
    muted bullet; pre-wrap for multiline messages (ui.notify uses \n) */
 .status-line {
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale, 1));
   color: var(--fg-secondary);
   background: var(--surface-elevated);
   border: 1px solid var(--border);
@@ -1266,7 +1313,7 @@ header {
   color: var(--fg-tertiary);
 }
 .startup-rpc-question {
-  font-size: 13.5px;
+  font-size: calc(13.5px * var(--font-scale, 1));
   line-height: 1.5;
 }
 .startup-rpc-question-text {
@@ -1302,12 +1349,12 @@ header {
   align-items: baseline;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale, 1));
 }
 .startup-label {
   flex: 0 0 auto;
   color: var(--fg-tertiary);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
@@ -1330,7 +1377,7 @@ header {
 
 /* pi core outdated note: emphasized (the header button performs the update) */
 .startup-update {
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   font-weight: 600;
   color: var(--accent);
   word-break: break-word;
@@ -1365,7 +1412,7 @@ header {
 .agentic-thinking-label {
   flex: 0 0 auto;
   color: var(--fg-secondary);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale, 1));
   font-weight: 600;
 }
 .agentic-thinking-counts {
@@ -1374,7 +1421,7 @@ header {
   flex-wrap: wrap;
   min-width: 0;
   color: var(--fg-tertiary);
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--font-scale, 1));
 }
 .agentic-thinking-count {
   display: inline-flex;
@@ -1392,7 +1439,7 @@ header {
 .agentic-thinking-count strong {
   color: var(--fg-secondary);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   font-weight: 600;
 }
 .agentic-thinking-count-value,
@@ -1420,7 +1467,7 @@ header {
 .agentic-thinking-count-error {
   color: var(--err);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   font-weight: 800;
 }
 @keyframes agentic-count-wobble {
@@ -1454,7 +1501,7 @@ header {
   padding-left: 8px;
   color: var(--fg-tertiary);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--font-scale, 1));
   font-variant-numeric: tabular-nums;
 }
 .agentic-thinking-body {
@@ -1544,7 +1591,7 @@ header {
 }
 .thinking-label {
   color: var(--fg-secondary);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale, 1));
   font-weight: 600;
 }
 /* compaction block: negative outcome in red */
@@ -1554,7 +1601,7 @@ header {
 .thinking-timer {
   margin-left: auto;
   color: var(--fg-tertiary);
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   font-variant-numeric: tabular-nums;
 }
 /* separate STOP: NEXT TO the send button (input box toolbar).
@@ -1588,12 +1635,12 @@ header {
    align with the right border of the tool cards (summary 10px) */
 .thinking-head .thinking-timer {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--font-scale, 1));
   padding-right: 10px;
 }
 .thinking-content {
   color: var(--fg-tertiary);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale, 1));
   font-style: italic;
   word-break: break-word;
   padding: 1px 0 4px;
@@ -1668,7 +1715,7 @@ header {
   gap: 4px;
   cursor: pointer;
   padding: 3px 10px;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   font-weight: 600;
   color: var(--fg);
   user-select: none;
@@ -1717,7 +1764,7 @@ header {
   flex: 1;
   min-width: 0;
   color: var(--fg-secondary);
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--font-scale, 1));
   font-family: var(--font-mono);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1750,7 +1797,7 @@ header {
 .tool-timer {
   flex: 0 0 auto;
   color: var(--fg-tertiary);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   font-variant-numeric: tabular-nums;
   margin-left: 8px;
   white-space: nowrap;
@@ -1765,7 +1812,7 @@ header {
   align-items: center;
   gap: 6px;
   margin-left: 8px;
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -1832,14 +1879,14 @@ pre code {
 }
 .code-label {
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale, 1));
   color: var(--fg-tertiary);
 }
 .code-block pre {
   margin: 0;
   padding: 4px 12px 10px;
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale, 1));
   color: var(--fg-secondary);
   white-space: pre-wrap;
   word-break: break-word;
@@ -1857,7 +1904,7 @@ pre code {
   row-gap: 5px;
   margin: 0;
   padding: 4px 12px 10px;
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale, 1));
 }
 .tool-read-arguments dt {
   padding-left: 2ch;
@@ -1878,7 +1925,7 @@ pre code {
   padding: 6px 12px;
   color: var(--fg-secondary);
   font-family: var(--font-sans);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale, 1));
   font-weight: normal;
   overflow-wrap: anywhere;
 }
@@ -1915,7 +1962,7 @@ pre code {
   padding: 6px 12px;
   color: var(--fg-secondary);
   font-family: var(--font-sans);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale, 1));
   font-weight: normal;
 }
 .tool-shell-timeout-label {
@@ -1945,7 +1992,7 @@ pre code {
 .tool-exit-code {
   margin-left: 8px;
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--font-scale, 1));
 }
 .tool-exit-code-success {
   color: var(--diff-add);
@@ -2000,11 +2047,11 @@ footer {
 }
 .connect-title {
   color: var(--fg);
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
 }
 .connect-error {
   color: var(--danger);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
 }
 .connect-error:empty {
   display: none;
@@ -2017,7 +2064,7 @@ footer {
   border-radius: var(--radius-md);
   padding: 8px 10px;
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   outline: none;
 }
 .connect-panel input::placeholder {
@@ -2036,7 +2083,7 @@ footer {
   background: var(--input-bg);
   color: var(--fg);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
 }
 .settings-browser-url:focus {
   border-color: var(--accent);
@@ -2085,7 +2132,7 @@ footer {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 3px 6px 3px 4px;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   color: var(--fg-secondary);
 }
 .attachment-thumb {
@@ -2118,7 +2165,7 @@ footer {
   border: none;
   background: transparent;
   color: var(--fg-tertiary);
-  font-size: 14px;
+  font-size: calc(14px * var(--font-scale, 1));
   line-height: 1;
   cursor: pointer;
   border-radius: 3px;
@@ -2139,7 +2186,7 @@ footer {
   border-radius: 0;
   padding: 8px 14px 4px;
   font-family: var(--font-sans);
-  font-size: 14px; /* come il testo della chat */
+  font-size: calc(14px * var(--font-scale, 1)); /* come il testo della chat */
   line-height: 1.45;
   outline: none;
 }
@@ -2169,7 +2216,7 @@ footer {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   color: var(--fg-secondary);
   white-space: nowrap;
   background: transparent;
@@ -2189,7 +2236,7 @@ footer {
   border-color: var(--border);
 }
 .attach-btn {
-  font-size: 14px;
+  font-size: calc(14px * var(--font-scale, 1));
   line-height: 1;
   padding: 4px 2px;
 }
@@ -2204,7 +2251,7 @@ footer {
   flex: 0 0 auto;
   color: var(--err);
   font-weight: 700;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   line-height: 1;
 }
 #btn-model {
@@ -2261,7 +2308,7 @@ footer {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   white-space: nowrap;
   background: transparent;
   border: 1px solid transparent;
@@ -2371,7 +2418,7 @@ footer {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   overflow-wrap: anywhere;
 }
 .link-image-preview img {
@@ -2406,7 +2453,7 @@ footer {
   border-radius: var(--radius-sm);
   cursor: pointer;
   text-align: left;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   transition: background-color var(--transition);
 }
 .pop-item:hover {
@@ -2440,7 +2487,7 @@ footer {
 .pop-item-meta {
   flex: 0 0 auto;
   color: var(--fg-tertiary);
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--font-scale, 1));
 }
 /* extension dialogs INLINE at the bottom of the chat (ask_user, ctx.ui.select/
    confirm/input): no overlay modals — the user reads the history and
@@ -2466,7 +2513,7 @@ footer {
 }
 .inline-dialog-title {
   min-width: 0;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   font-weight: 600;
   color: var(--fg);
   word-break: break-word;
@@ -2501,7 +2548,7 @@ footer {
   background: transparent;
   border: none;
   color: var(--fg-secondary);
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   padding: 2px 6px;
   border-radius: var(--radius-sm);
   cursor: pointer;
@@ -2518,7 +2565,7 @@ footer {
 .inline-dialog-option {
   text-align: left;
   padding: 7px 10px;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   color: var(--fg);
   background: transparent;
   border: 1px solid transparent;
@@ -2546,7 +2593,7 @@ footer {
   min-height: 52px;
   max-height: 128px;
   font: inherit;
-  font-size: 13.5px;
+  font-size: calc(13.5px * var(--font-scale, 1));
   color: var(--fg);
   background: var(--surface);
   border: 1px solid var(--border);
@@ -2561,7 +2608,7 @@ footer {
 .pop-empty {
   padding: 8px 10px;
   color: var(--fg-tertiary);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale, 1));
 }
 
 /* model search in the popover: fixed field on top, scrollable list below */
@@ -2575,7 +2622,7 @@ footer {
   color: var(--fg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   outline: none;
 }
 .pop-search:focus {
@@ -2753,13 +2800,13 @@ footer {
 .cmd-item-name {
   flex: 0 0 auto;
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale, 1));
   color: var(--accent-text);
 }
 .cmd-item-desc {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale, 1));
   color: var(--fg-tertiary);
   white-space: nowrap;
   overflow: hidden;
@@ -2768,14 +2815,14 @@ footer {
 .cmd-empty {
   padding: 8px 10px;
   color: var(--fg-tertiary);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale, 1));
 }
 .cmd-footer {
   flex: 0 0 auto;
   padding: 4px 10px;
   border-top: 1px solid var(--border);
   color: var(--fg-tertiary);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   font-variant-numeric: tabular-nums;
 }
 
@@ -2793,7 +2840,7 @@ footer {
   background: var(--surface-elevated);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale, 1));
   color: var(--fg-secondary);
   max-height: 30vh;
   overflow-y: auto;
@@ -2813,7 +2860,7 @@ footer {
   border: 1px solid var(--border);
   border-left: 3px solid var(--accent);
   border-radius: var(--radius-md);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   color: var(--fg-secondary);
   white-space: nowrap;
   overflow: hidden;
@@ -2853,7 +2900,7 @@ footer {
 .steer-dequeue {
   flex: 0 0 auto;
   padding: 3px 10px;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   color: var(--accent-text);
   background: transparent;
   border: 1px solid var(--border);
@@ -2894,7 +2941,7 @@ footer {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--fg-secondary);
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--font-scale, 1));
 }
 .steer-attachment > :last-child {
   overflow: hidden;
@@ -2967,7 +3014,7 @@ footer {
 }
 .update-modal-desc {
   margin: 0;
-  font-size: 13.5px;
+  font-size: calc(13.5px * var(--font-scale, 1));
   color: var(--fg-secondary);
   line-height: 1.5;
 }
@@ -3011,7 +3058,7 @@ footer {
   gap: 10px;
 }
 .modal-title {
-  font-size: 15px;
+  font-size: calc(15px * var(--font-scale, 1));
   font-weight: 650;
   color: var(--fg);
 }
@@ -3047,7 +3094,7 @@ footer {
   height: 22px;
 }
 .modal-message {
-  font-size: 14px;
+  font-size: calc(14px * var(--font-scale, 1));
   line-height: 1.5;
   color: var(--fg);
   white-space: pre-wrap;
@@ -3060,7 +3107,7 @@ footer {
   white-space: nowrap;
   padding: 4px 8px;
   font-family: "Pi Status Icons", var(--font-mono);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   color: var(--fg-secondary);
   background: var(--bg);
   border: 1px solid var(--border);
@@ -3082,7 +3129,7 @@ footer {
   overflow-wrap: anywhere;
   padding: 8px 10px;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   color: var(--fg-secondary);
   background: var(--bg);
   border: 1px solid var(--border);
@@ -3105,7 +3152,7 @@ footer {
 }
 .btn {
   padding: 6px 14px;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   color: var(--fg);
   background: var(--hover);
   border: 1px solid var(--border);
@@ -3149,7 +3196,7 @@ footer {
 .modal-input {
   width: 100%;
   padding: 7px 10px;
-  font-size: 13.5px;
+  font-size: calc(13.5px * var(--font-scale, 1));
   color: var(--fg);
   background: var(--surface);
   border: 1px solid var(--border-strong);
@@ -3172,7 +3219,7 @@ footer {
 .modal-option {
   text-align: left;
   padding: 7px 10px;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   color: var(--fg);
   background: transparent;
   border: none;
@@ -3255,7 +3302,7 @@ footer {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 4px 10px;
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale, 1));
   color: var(--fg-secondary);
 }
 .chat-file-icon {
@@ -3328,7 +3375,7 @@ footer {
   border-radius: var(--radius-lg) var(--radius-lg) 0 0; /* angoli bassi squadrati: saldato alla box */
   padding: 3px 12px;
   color: var(--fg-secondary);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   white-space: nowrap;
   overflow: hidden;
 }
@@ -3543,7 +3590,7 @@ body.stats-bar-expanded .stats-slot + .stats-slot::before {
   height: 40px;
 }
 .drop-overlay-content > span:last-child {
-  font-size: 15px;
+  font-size: calc(15px * var(--font-scale, 1));
   font-weight: 600;
   color: var(--fg);
 }
@@ -3562,7 +3609,7 @@ body.stats-bar-expanded .stats-slot + .stats-slot::before {
   display: flex;
   align-items: center;
   gap: 12px;
-  font-size: 14px;
+  font-size: calc(14px * var(--font-scale, 1));
   color: var(--fg-secondary);
 }
 .boot-loader-stack {
@@ -3583,7 +3630,7 @@ body.stats-bar-expanded .stats-slot + .stats-slot::before {
   border-radius: var(--radius-md);
   background: var(--surface);
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   line-height: 1.5;
   color: var(--fg-secondary);
   white-space: pre-wrap;
@@ -3604,7 +3651,7 @@ body.stats-bar-expanded .stats-slot + .stats-slot::before {
   padding: 7px 12px 9px;
   border-top: 1px solid var(--border);
   color: var(--fg-tertiary);
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--font-scale, 1));
 }
 .presented-tool-response {
   gap: 16px;
@@ -3622,7 +3669,7 @@ body.stats-bar-expanded .stats-slot + .stats-slot::before {
 }
 .presented-tool-source {
   color: var(--fg-tertiary);
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--font-scale, 1));
 }
 /* Promoted textual results share a three-visual-line preview. Plain text
    keeps the chat's base size; structured content keeps its code header. */
@@ -3697,7 +3744,7 @@ body.stats-bar-expanded .stats-slot + .stats-slot::before {
 }
 .folder-path-label {
   color: var(--fg-secondary);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale, 1));
 }
 .folder-path-row {
   display: flex;
@@ -3710,14 +3757,14 @@ body.stats-bar-expanded .stats-slot + .stats-slot::before {
   min-width: 0;
   flex: 1;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
 }
 .folder-path[aria-invalid="true"] {
   border-color: var(--err);
 }
 .folder-error {
   color: var(--err);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale, 1));
   overflow-wrap: anywhere;
 }
 .folder-dirs {
@@ -3737,7 +3784,7 @@ body.stats-bar-expanded .stats-slot + .stats-slot::before {
   border-radius: var(--radius-sm);
   color: var(--fg);
   cursor: pointer;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   text-align: left;
 }
 .folder-dir svg {
@@ -3755,7 +3802,7 @@ body.stats-bar-expanded .stats-slot + .stats-slot::before {
 .folder-dirs-empty {
   padding: 10px 8px;
   color: var(--fg-tertiary);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale, 1));
 }
 /* browse icon next to the folder filter */
 .filter-btn.folder-browse {
