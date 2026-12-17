@@ -407,7 +407,7 @@ body:not(.sidebar-open) .sidebar-resizer {
   color: var(--fg-tertiary);
   font-size: calc(11px * var(--font-scale, 1));
   cursor: pointer;
-  opacity: 0;
+  opacity: 0.55;
   transition:
     opacity var(--transition),
     background-color var(--transition),
@@ -421,9 +421,46 @@ body:not(.sidebar-open) .sidebar-resizer {
   background: var(--hover);
   color: var(--err);
 }
+.sidebar-hidden-wrap {
+  flex: 0 0 auto;
+  padding: 0 8px 10px;
+}
+.sidebar-hidden-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.sidebar-hidden-item {
+  display: block;
+  width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--fg-secondary);
+  font-size: calc(11.5px * var(--font-scale, 1));
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.sidebar-hidden-item:hover {
+  background: var(--hover);
+  border-color: var(--accent);
+  color: var(--fg);
+}
+.sidebar-hidden-all {
+  color: var(--accent-text);
+  border-style: dashed;
+}
 .sidebar-hidden-btn {
   flex: 0 0 auto;
-  margin: 0 8px 10px;
+  width: 100%;
+  margin: 0;
   padding: 5px 8px;
   border: 1px dashed var(--border);
   border-radius: var(--radius-sm);
@@ -731,6 +768,49 @@ body.file-tab-active #steer-panel {
   }
 }
 
+
+/* --- command list modal (fork / tree) --- */
+.command-list-dialog {
+  width: min(640px, 92vw);
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+}
+.command-list-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 14px 14px;
+  overflow-y: auto;
+}
+.command-list-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--fg-secondary);
+  font-size: calc(12.5px * var(--font-scale, 1));
+  text-align: left;
+  cursor: pointer;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.command-list-item:hover {
+  background: var(--hover);
+  border-color: var(--border-strong);
+  color: var(--fg);
+}
+.command-list-title {
+  white-space: pre-wrap;
+}
+.command-list-subtitle {
+  color: var(--fg-tertiary);
+  font-size: calc(11px * var(--font-scale, 1));
+}
 
 /* --- quick phrases, prompt templates --- */
 .quick-phrases {

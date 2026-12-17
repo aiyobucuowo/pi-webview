@@ -108,6 +108,27 @@ export const rpc = {
   setAutoCompaction(enabled: boolean): RpcCommand {
     return { type: "set_auto_compaction", enabled };
   },
+  fork(entryId: string): RpcCommand {
+    return { type: "fork", entryId };
+  },
+  clone(): RpcCommand {
+    return { type: "clone" };
+  },
+  getForkMessages(): RpcCommand {
+    return { type: "get_fork_messages" };
+  },
+  getTree(): RpcCommand {
+    return { type: "get_tree" };
+  },
+  getLastAssistantText(): RpcCommand {
+    return { type: "get_last_assistant_text" };
+  },
+  setSessionName(name: string): RpcCommand {
+    return { type: "set_session_name", name };
+  },
+  exportHtml(outputPath?: string): RpcCommand {
+    return outputPath ? { type: "export_html", outputPath } : { type: "export_html" };
+  },
 };
 
 // ---------------------------------------------------------------------------

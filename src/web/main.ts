@@ -336,7 +336,11 @@ const els = {
   sidebarCollapse: document.getElementById("sidebar-collapse") as HTMLButtonElement,
   sidebarSearch: document.getElementById("sidebar-search") as HTMLInputElement,
   sidebarSessions: document.getElementById("sidebar-sessions") as HTMLDivElement,
+  sidebarHiddenWrap: document.getElementById(
+    "sidebar-hidden-wrap",
+  ) as HTMLDivElement,
   sidebarHidden: document.getElementById("sidebar-hidden") as HTMLButtonElement,
+  sidebarHiddenList: document.getElementById("sidebar-hidden-list") as HTMLDivElement,
   hiddenWorkspacesTitle: document.getElementById(
     "settings-hidden-workspaces-title",
   ) as HTMLDivElement,
@@ -2417,8 +2421,50 @@ function normalizeWorkspaceList(value: unknown): string[] {
     .filter(Boolean);
 }
 
+function restoreHiddenWorkspace(workspace: string): void {
+  hiddenWorkspaces = hiddenWorkspaces.filter((entry) => entry !== workspace);
+  renderHiddenWorkspacesSettings();
+  persistWebviewConfig({ hiddenWorkspaces });
+  populateSidebar();
+}
+
+function renderSidebarHidden(): void {
+  const has = hiddenWorkspaces.length > 0;
+  els.sidebarHiddenWrap.hidden = !has;
+  els.sidebarHidden.textContent = has
+    ? tpl(t("sidebarHiddenWorkspaces"), { n: String(hiddenWorkspaces.length) })
+    : "";
+  els.sidebarHidden.title = hiddenWorkspaces.join("\n");
+  els.sidebarHiddenList.textContent = "";
+  if (!has) {
+    els.sidebarHiddenList.hidden = true;
+    return;
+  }
+  for (const workspace of hiddenWorkspaces) {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "sidebar-hidden-item";
+    item.textContent = workspace;
+    item.title = workspace;
+    item.addEventListener("click", () => restoreHiddenWorkspace(workspace));
+    els.sidebarHiddenList.appendChild(item);
+  }
+  const all = document.createElement("button");
+  all.type = "button";
+  all.className = "sidebar-hidden-item sidebar-hidden-all";
+  all.textContent = t("showAllHiddenWorkspaces");
+  all.addEventListener("click", () => {
+    hiddenWorkspaces = [];
+    renderHiddenWorkspacesSettings();
+    persistWebviewConfig({ hiddenWorkspaces });
+    populateSidebar();
+  });
+  els.sidebarHiddenList.appendChild(all);
+}
+
 function renderHiddenWorkspacesSettings(): void {
   els.hiddenWorkspacesList.textContent = "";
+  renderSidebarHidden();
   if (hiddenWorkspaces.length === 0) {
     const empty = document.createElement("span");
     empty.className = "hidden-status-empty";
@@ -2432,12 +2478,7 @@ function renderHiddenWorkspacesSettings(): void {
     restore.className = "hidden-status-restore";
     restore.textContent = workspace;
     restore.title = tpl(t("settingsHiddenWorkspacesRestore"), { workspace });
-    restore.addEventListener("click", () => {
-      hiddenWorkspaces = hiddenWorkspaces.filter((entry) => entry !== workspace);
-      renderHiddenWorkspacesSettings();
-      populateSidebar();
-      persistWebviewConfig({ hiddenWorkspaces });
-    });
+    restore.addEventListener("click", () => restoreHiddenWorkspace(workspace));
     els.hiddenWorkspacesList.appendChild(restore);
   }
 }
@@ -3369,11 +3410,7 @@ els.sidebarWorkspace.addEventListener("click", () => {
 });
 
 els.sidebarHidden.addEventListener("click", () => {
-  if (hiddenWorkspaces.length === 0) return;
-  hiddenWorkspaces = [];
-  renderHiddenWorkspacesSettings();
-  persistWebviewConfig({ hiddenWorkspaces });
-  populateSidebar();
+  els.sidebarHiddenList.hidden = !els.sidebarHiddenList.hidden;
 });
 
 els.loadOlder.addEventListener("click", () => {
@@ -4482,11 +4519,7 @@ function populateSidebar(): void {
     renderHiddenWorkspacesSettings();
     persistWebviewConfig({ hiddenWorkspaces });
   }
-  els.sidebarHidden.hidden = hiddenWorkspaces.length === 0;
-  els.sidebarHidden.textContent = tpl(t("sidebarHiddenWorkspaces"), {
-    n: String(hiddenWorkspaces.length),
-  });
-  els.sidebarHidden.title = hiddenWorkspaces.join("\n");
+  renderSidebarHidden();
   els.sidebarWorkspaceIcon.innerHTML = folderIcon();
   els.sidebarWorkspaceLabel.textContent = workspacePath ?? workspaceLabel ?? "—";
   els.sidebarWorkspace.title = workspacePath
@@ -11104,8 +11137,9 @@ const TERMINAL_ONLY_COMMANDS = new Set([
   "changelog",
   "hotkeys",
   "quit",
-  "model",
-  "thinking",
+  "llama",
+  "mcp",
+  "bug",
 ]);
 
 let slashCommandSubmissionPending = false;
@@ -11145,6 +11179,394 @@ function submitSpeechText(rawText: string): boolean {
   }
   scrollToBottom(true);
   return true;
+}
+
+// Built-in pi commands supported by the web UI (shown in the / dropdown and
+// Ctrl+K palette alongside extension commands).
+const BUILTIN_COMMAND_KEYS: Array<{ name: string; key: string }> = [
+  { name: "new", key: "cmdDescNew" },
+  { name: "name", key: "cmdDescName" },
+  { name: "compact", key: "cmdDescCompact" },
+  { name: "fork", key: "cmdDescFork" },
+  { name: "clone", key: "cmdDescClone" },
+  { name: "tree", key: "cmdDescTree" },
+  { name: "resume", key: "cmdDescResume" },
+  { name: "session", key: "cmdDescSession" },
+  { name: "copy", key: "cmdDescCopy" },
+  { name: "export", key: "cmdDescExport" },
+  { name: "model", key: "cmdDescModel" },
+  { name: "thinking", key: "cmdDescThinking" },
+  { name: "trust", key: "cmdDescTrust" },
+  { name: "settings", key: "cmdDescSettings" },
+];
+
+function builtinSlashCommands(): SlashCommand[] {
+  return BUILTIN_COMMAND_KEYS.map((command) => ({
+    name: command.name,
+    description: t(command.key),
+  }));
+}
+
+function allSlashCommands(): SlashCommand[] {
+  return [...builtinSlashCommands(), ...slashCommands];
+}
+
+function clearComposerForCommand(): void {
+  els.input.value = "";
+  resetSlashComposerState();
+  resetInputHeight();
+}
+
+function commandArgument(input: string, name: string): string {
+  return input.trim().slice(name.length + 1).trim();
+}
+
+interface CommandModalItem {
+  title: string;
+  subtitle?: string;
+  onSelect: () => void;
+}
+
+function showCommandListModal(
+  title: string,
+  items: CommandModalItem[],
+  note?: string,
+): void {
+  const backdrop = document.createElement("div");
+  backdrop.className = "modal-backdrop";
+  const card = document.createElement("div");
+  card.className = "modal command-list-dialog";
+  const head = document.createElement("div");
+  head.className = "modal-head";
+  const titleEl = document.createElement("span");
+  titleEl.className = "modal-title";
+  titleEl.textContent = title;
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "icon-btn";
+  closeBtn.textContent = "✕";
+  closeBtn.title = t("close");
+  head.append(titleEl, closeBtn);
+  card.appendChild(head);
+  if (note) {
+    const noteEl = document.createElement("div");
+    noteEl.className = "settings-note";
+    noteEl.textContent = note;
+    card.appendChild(noteEl);
+  }
+  const list = document.createElement("div");
+  list.className = "command-list-body";
+  for (const item of items) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "command-list-item";
+    const titleSpan = document.createElement("span");
+    titleSpan.className = "command-list-title";
+    titleSpan.textContent = item.title;
+    row.appendChild(titleSpan);
+    if (item.subtitle) {
+      const sub = document.createElement("span");
+      sub.className = "command-list-subtitle";
+      sub.textContent = item.subtitle;
+      row.appendChild(sub);
+    }
+    row.addEventListener("click", () => {
+      close();
+      item.onSelect();
+    });
+    list.appendChild(row);
+  }
+  card.appendChild(list);
+  backdrop.appendChild(card);
+  const close = (): void => {
+    backdrop.remove();
+    document.removeEventListener("keydown", onKey, true);
+  };
+  const onKey = (e: KeyboardEvent): void => {
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      close();
+    }
+  };
+  closeBtn.addEventListener("click", close);
+  backdrop.addEventListener("click", (e) => {
+    if (e.target === backdrop) close();
+  });
+  document.addEventListener("keydown", onKey, true);
+  document.body.appendChild(backdrop);
+}
+
+async function openForkPicker(): Promise<void> {
+  const res = await rpcRequest(rpc.getForkMessages(), undefined, 8000);
+  const messages = (
+    (res.data as { messages?: Array<{ entryId?: unknown; text?: unknown }> } | undefined)
+      ?.messages ?? []
+  ).filter((m) => typeof m.entryId === "string");
+  if (!res.success || messages.length === 0) {
+    appendSystemBox("warn", t("forkNoMessages"));
+    return;
+  }
+  showCommandListModal(
+    t("forkPickTitle"),
+    messages.map((m) => ({
+      title: String(m.text ?? "").replace(/\s+/g, " ").trim() || "(empty)",
+      onSelect: () => void runSessionMutation(rpc.fork(String(m.entryId)), "forkCancelled"),
+    })),
+    t("forkPickNote"),
+  );
+}
+
+async function runSessionMutation(
+  command: RpcCommandLike,
+  cancelledKey: string,
+): Promise<void> {
+  if (!beginSessionTransition(SESSION_SWITCH_TIMEOUT_MS + LOADING_MAX_MS)) return;
+  const epoch = sessionEpoch;
+  let historyLoaded = false;
+  try {
+    const res = await rpcRequest(command, undefined, SESSION_SWITCH_TIMEOUT_MS);
+    if (!isCurrentSession(epoch)) return;
+    const cancelled =
+      (res.data as { cancelled?: boolean } | undefined)?.cancelled === true;
+    if (!res.success || cancelled) {
+      if (cancelled) addSystemBox("warn", t(cancelledKey));
+      else appendSystemBox("error", String(res.error ?? t("sessionSwitchUnknownError")));
+      return;
+    }
+    currentSessionPath = null;
+    refreshSessionNotificationOverride();
+    renderNativeQueues([], []);
+    els.thread.textContent = "";
+    renderedWindowKey = null;
+    historyWindow = null;
+    updateLoadOlderButton();
+    sessionHasMessages = false;
+    historyLoaded = await refreshSessions(true);
+  } finally {
+    if (isCurrentSession(epoch)) finishSessionTransition(historyLoaded);
+  }
+}
+
+interface SessionTreeNode {
+  entry?: {
+    id?: string;
+    parentId?: string | null;
+    type?: string;
+    message?: { role?: string; content?: unknown };
+    summary?: string;
+  };
+  children?: SessionTreeNode[];
+  label?: string;
+}
+
+async function openTreeViewer(): Promise<void> {
+  const res = await rpcRequest(rpc.getTree(), undefined, 15000);
+  if (!res.success) {
+    appendSystemBox("error", String(res.error ?? t("sessionSwitchUnknownError")));
+    return;
+  }
+  const data = res.data as { tree?: SessionTreeNode[]; leafId?: string | null } | undefined;
+  const roots = Array.isArray(data?.tree) ? data.tree : [];
+  if (roots.length === 0) {
+    appendSystemBox("info", t("treeEmpty"));
+    return;
+  }
+  const parentById = new Map<string, string | null>();
+  const collect = (nodes: SessionTreeNode[]): void => {
+    for (const node of nodes) {
+      const id = node.entry?.id;
+      if (id) parentById.set(id, node.entry?.parentId ?? null);
+      if (node.children?.length) collect(node.children);
+    }
+  };
+  collect(roots);
+  const active = new Set<string>();
+  let cursor = typeof data?.leafId === "string" ? data.leafId : null;
+  while (cursor && !active.has(cursor)) {
+    active.add(cursor);
+    cursor = parentById.get(cursor) ?? null;
+  }
+  const rows: CommandModalItem[] = [];
+  const walk = (nodes: SessionTreeNode[], depth: number): void => {
+    for (const node of nodes) {
+      const entry = node.entry ?? {};
+      const role = entry.message?.role ?? entry.type ?? "?";
+      let text = "";
+      if (entry.type === "message" && entry.message) {
+        text = contentToText(entry.message.content).replace(/\s+/g, " ").trim();
+      } else if (entry.type === "compaction") {
+        text = String(entry.summary ?? "");
+      }
+      const label = node.label ? `[${node.label}] ` : "";
+      const id = entry.id ?? "";
+      const isActive = !!id && active.has(id);
+      rows.push({
+        title: `${"  ".repeat(depth)}${isActive ? "● " : "○ "}${label}${role}${text ? ` — ${text.slice(0, 90)}` : ""}`,
+        onSelect: () => {},
+      });
+      if (node.children?.length) walk(node.children, depth + 1);
+    }
+  };
+  walk(roots, 0);
+  showCommandListModal(t("treeViewerTitle"), rows, t("treeViewerNote"));
+}
+
+async function showSessionInfo(): Promise<void> {
+  const res = await rpcRequest(rpc.getSessionStats(), undefined, 8000);
+  if (!res.success) {
+    appendSystemBox("error", String(res.error ?? t("sessionSwitchUnknownError")));
+    return;
+  }
+  const d = res.data as
+    | {
+        sessionFile?: string;
+        totalMessages?: number;
+        userMessages?: number;
+        assistantMessages?: number;
+        toolCalls?: number;
+        tokens?: {
+          input?: number;
+          output?: number;
+          cacheRead?: number;
+          cacheWrite?: number;
+          total?: number;
+        };
+        cost?: number;
+        contextUsage?: {
+          tokens?: number | null;
+          contextWindow?: number;
+          percent?: number | null;
+        };
+      }
+    | undefined;
+  const tokens = d?.tokens ?? {};
+  const lines = [
+    t("sessionInfoTitle"),
+    d?.sessionFile ?? "",
+    `messages: ${d?.totalMessages ?? 0} (user ${d?.userMessages ?? 0} · assistant ${d?.assistantMessages ?? 0} · tools ${d?.toolCalls ?? 0})`,
+    `tokens: in ${tokens.input ?? 0} · out ${tokens.output ?? 0} · cache read ${tokens.cacheRead ?? 0} · write ${tokens.cacheWrite ?? 0} · total ${tokens.total ?? 0}`,
+    `cost: $${typeof d?.cost === "number" ? d.cost.toFixed(4) : 0}`,
+  ];
+  if (d?.contextUsage && d.contextUsage.contextWindow) {
+    const pct = d.contextUsage.percent;
+    lines.push(
+      `context: ${d.contextUsage.tokens ?? "?"}/${d.contextUsage.contextWindow}${pct != null ? ` (${pct}%)` : ""}`,
+    );
+  }
+  appendSystemBox("info", lines.filter(Boolean).join("\n"));
+}
+
+async function copyLastAssistantMessage(): Promise<void> {
+  const res = await rpcRequest(rpc.getLastAssistantText(), undefined, 8000);
+  const text = (res.data as { text?: unknown } | undefined)?.text;
+  if (!res.success || typeof text !== "string" || !text) {
+    appendSystemBox("warn", t("noAssistantMessage"));
+    return;
+  }
+  let ok = false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    }
+  } catch {
+    ok = false;
+  }
+  if (!ok) ok = copyWithSelection(text);
+  if (!ok) {
+    appendSystemBox("error", t("copyLinkFailed"));
+    return;
+  }
+  addStatusLine(t("copiedLastAssistant"));
+}
+
+async function exportSession(arg: string): Promise<void> {
+  const res = await rpcRequest(rpc.exportHtml(arg || undefined), undefined, 30000);
+  if (!res.success) {
+    appendSystemBox("error", String(res.error ?? t("sessionSwitchUnknownError")));
+    return;
+  }
+  const path = (res.data as { path?: unknown } | undefined)?.path;
+  addStatusLine(tpl(t("exportDone"), { path: String(path ?? "?") }));
+}
+
+async function runModelCommand(arg: string): Promise<void> {
+  if (!arg) {
+    els.btnModel.click();
+    return;
+  }
+  const res = await rpcRequest(rpc.getAvailableModels(), undefined, 8000);
+  const models =
+    (
+      res.data as
+        | { models?: Array<{ provider?: string; id?: string; name?: string }> }
+        | undefined
+    )?.models ?? [];
+  const q = arg.toLowerCase();
+  let match = models.find(
+    (m) => typeof m.provider === "string" && typeof m.id === "string" && `${m.provider}/${m.id}`.toLowerCase() === q,
+  );
+  if (!match) {
+    match = models.find((m) => typeof m.id === "string" && m.id.toLowerCase() === q);
+  }
+  if (!match) {
+    const matches = models.filter(
+      (m) =>
+        typeof m.provider === "string" &&
+        typeof m.id === "string" &&
+        (`${m.provider}/${m.id}`.toLowerCase().includes(q) ||
+          (m.name ?? "").toLowerCase().includes(q)),
+    );
+    if (matches.length === 1) match = matches[0];
+    else if (matches.length > 1) {
+      appendSystemBox(
+        "warn",
+        tpl(t("modelAmbiguous"), {
+          query: arg,
+          matches: matches
+            .slice(0, 6)
+            .map((m) => `${m.provider}/${m.id}`)
+            .join(", "),
+        }),
+      );
+      return;
+    }
+  }
+  if (!match || typeof match.provider !== "string" || typeof match.id !== "string") {
+    appendSystemBox("warn", tpl(t("modelNotFound"), { query: arg }));
+    return;
+  }
+  const setRes = await rpcRequest(rpc.setModel(match.provider, match.id));
+  if (!setRes.success) {
+    appendSystemBox("error", String(setRes.error ?? t("sessionSwitchUnknownError")));
+    return;
+  }
+  const state = await rpcRequest(rpc.getState());
+  if (state.success) applySessionState(state.data);
+  addStatusLine(tpl(t("modelSet"), { model: `${match.provider}/${match.id}` }));
+}
+
+async function runThinkingCommand(arg: string): Promise<void> {
+  if (!arg) {
+    els.btnThinking.click();
+    return;
+  }
+  const levelsRes = await rpcRequest(rpc.getAvailableThinkingLevels(), undefined, 8000);
+  const levels =
+    (levelsRes.data as { levels?: string[] } | undefined)?.levels ?? [];
+  const level = arg.toLowerCase();
+  if (levels.length > 0 && !levels.includes(level)) {
+    appendSystemBox("warn", tpl(t("thinkingLevelInvalid"), { levels: levels.join(", ") }));
+    return;
+  }
+  const res = await rpcRequest(rpc.setThinkingLevel(level));
+  if (!res.success) {
+    appendSystemBox("error", String(res.error ?? t("sessionSwitchUnknownError")));
+    return;
+  }
+  const state = await rpcRequest(rpc.getState());
+  if (state.success) applySessionState(state.data);
+  addStatusLine(tpl(t("thinkingLevelSet"), { level }));
 }
 
 async function sendOrStop(): Promise<void> {
@@ -11196,6 +11618,60 @@ async function sendOrStop(): Promise<void> {
       resetSlashComposerState();
       resetInputHeight();
       void applyCurrentSessionName(name);
+      return;
+    }
+    if (commandName === "fork") {
+      clearComposerForCommand();
+      void openForkPicker();
+      return;
+    }
+    if (commandName === "clone") {
+      clearComposerForCommand();
+      void runSessionMutation(rpc.clone(), "cloneCancelled");
+      return;
+    }
+    if (commandName === "tree") {
+      clearComposerForCommand();
+      void openTreeViewer();
+      return;
+    }
+    if (commandName === "resume") {
+      clearComposerForCommand();
+      setSidebarOpen(true);
+      els.sidebarSearch.focus();
+      return;
+    }
+    if (commandName === "copy") {
+      clearComposerForCommand();
+      void copyLastAssistantMessage();
+      return;
+    }
+    if (commandName === "session") {
+      clearComposerForCommand();
+      void showSessionInfo();
+      return;
+    }
+    if (commandName === "export") {
+      const arg = commandArgument(els.input.value, "export");
+      clearComposerForCommand();
+      void exportSession(arg);
+      return;
+    }
+    if (commandName === "model") {
+      const arg = commandArgument(els.input.value, "model");
+      clearComposerForCommand();
+      void runModelCommand(arg);
+      return;
+    }
+    if (commandName === "thinking") {
+      const arg = commandArgument(els.input.value, "thinking");
+      clearComposerForCommand();
+      void runThinkingCommand(arg);
+      return;
+    }
+    if (commandName === "trust") {
+      clearComposerForCommand();
+      els.trust.click();
       return;
     }
   }
@@ -11600,7 +12076,7 @@ function updateCmdDropdown(): void {
     }
     // Ignore a slower lookup started for an older composer value.
     if (updateSeq !== cmdUpdateSeq || els.input.value !== raw) return;
-    const matches = slashCommands.filter((c) =>
+    const matches = allSlashCommands().filter((c) =>
       !q ? true : c.name.toLowerCase().includes(q),
     );
     cmdMatches = matches;
@@ -11673,7 +12149,9 @@ function openCmdPalette(): void {
     let sel = 0;
     const render = () => {
       const q = search.value.toLowerCase();
-      const matches = slashCommands.filter((c) => !q || c.name.toLowerCase().includes(q));
+      const matches = allSlashCommands().filter(
+        (c) => !q || c.name.toLowerCase().includes(q),
+      );
       list.textContent = "";
       if (matches.length === 0) {
         const e = document.createElement("div");
