@@ -338,6 +338,13 @@ const els = {
   sidebarSearch: document.getElementById("sidebar-search") as HTMLInputElement,
   sidebarSessions: document.getElementById("sidebar-sessions") as HTMLDivElement,
   sidebarResizer: document.getElementById("sidebar-resizer") as HTMLDivElement,
+  sidebarWorkspace: document.getElementById("sidebar-workspace") as HTMLButtonElement,
+  sidebarWorkspaceIcon: document.getElementById(
+    "sidebar-workspace-icon",
+  ) as HTMLSpanElement,
+  sidebarWorkspaceLabel: document.getElementById(
+    "sidebar-workspace-label",
+  ) as HTMLSpanElement,
   switchIndicator: document.getElementById("switch-indicator") as HTMLDivElement,
   switchIndicatorText: document.getElementById(
     "switch-indicator-text",
@@ -3245,12 +3252,20 @@ els.sessionItems.addEventListener("click", (e) => {
 els.sidebarSessions.addEventListener("click", (e) => {
   const target = e.target as HTMLElement;
   const action = target.closest<HTMLButtonElement>("[data-action]");
+  if (action?.dataset.action === "toggle-group") {
+    const group = action.dataset.group ?? "";
+    if (expandedGroups.has(group)) expandedGroups.delete(group);
+    else expandedGroups.add(group);
+    saveExpandedGroups();
+    populateSidebar();
+    return;
+  }
   const item = target.closest<HTMLElement>(".session-item");
   if (!item) return;
   if (item.dataset.action === "new") {
     if (!!currentSessionPath && isNewSession(currentSession())) return;
     void startNewSession();
-    if (window.innerWidth <= 860) setSidebarOpen(false);
+    if (window.innerWidth <= 760) setSidebarOpen(false);
     return;
   }
   if (!item.dataset.path) return;
@@ -3265,16 +3280,20 @@ els.sidebarSessions.addEventListener("click", (e) => {
   if (target.closest(".session-item-main")) {
     if (item.dataset.path === currentSessionPath) return;
     void pickSession(item.dataset.path);
-    if (window.innerWidth <= 860) setSidebarOpen(false);
+    if (window.innerWidth <= 760) setSidebarOpen(false);
   }
 });
 
 els.sidebarSearch.addEventListener("input", () => populateSidebar());
 
+els.sidebarWorkspace.addEventListener("click", () => {
+  void changeWorkspace();
+});
+
 els.sidebarNew.addEventListener("click", () => {
   if (!!currentSessionPath && isNewSession(currentSession())) return;
   void startNewSession();
-  if (window.innerWidth <= 860) setSidebarOpen(false);
+  if (window.innerWidth <= 760) setSidebarOpen(false);
 });
 
 els.sidebarCollapse.addEventListener("click", () => setSidebarOpen(false));
@@ -4246,7 +4265,7 @@ function initSidebarState(): void {
   } catch {
     stored = null;
   }
-  const open = stored !== null ? stored === "1" : window.innerWidth > 860;
+  const open = stored !== null ? stored === "1" : window.innerWidth > 760;
   setSidebarOpen(open, false);
 }
 
@@ -4280,7 +4299,6 @@ function initSidebarResizer(): void {
   els.sidebarResizer.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
-    els.sidebarResizer.setPointerCapture(e.pointerId);
     els.sidebarResizer.classList.add("dragging");
     document.body.classList.add("sidebar-resizing");
     const startX = e.clientX;
@@ -4288,13 +4306,12 @@ function initSidebarResizer(): void {
     const move = (ev: PointerEvent): void => {
       applySidebarWidth(startWidth + (ev.clientX - startX));
     };
-    const up = (ev: PointerEvent): void => {
-      els.sidebarResizer.releasePointerCapture?.(ev.pointerId);
+    const up = (): void => {
       els.sidebarResizer.classList.remove("dragging");
       document.body.classList.remove("sidebar-resizing");
-      els.sidebarResizer.removeEventListener("pointermove", move);
-      els.sidebarResizer.removeEventListener("pointerup", up);
-      els.sidebarResizer.removeEventListener("pointercancel", up);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
       try {
         localStorage.setItem(
           SIDEBAR_WIDTH_KEY,
@@ -4304,9 +4321,9 @@ function initSidebarResizer(): void {
         // localStorage unavailable
       }
     };
-    els.sidebarResizer.addEventListener("pointermove", move);
-    els.sidebarResizer.addEventListener("pointerup", up);
-    els.sidebarResizer.addEventListener("pointercancel", up);
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
   });
   els.sidebarResizer.addEventListener("dblclick", () => {
     applySidebarWidth(SIDEBAR_DEFAULT_WIDTH);
@@ -4318,7 +4335,50 @@ function initSidebarResizer(): void {
   });
 }
 
+const SIDEBAR_GROUPS_KEY = "pi-webview-sidebar-groups";
+let expandedGroups = new Set<string>();
+let expandedGroupsInitialized = false;
+
+function loadExpandedGroups(): void {
+  try {
+    const raw = localStorage.getItem(SIDEBAR_GROUPS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        expandedGroups = new Set(parsed.filter((x): x is string => typeof x === "string"));
+      }
+    }
+  } catch {
+    expandedGroups = new Set();
+  }
+}
+
+function saveExpandedGroups(): void {
+  try {
+    localStorage.setItem(SIDEBAR_GROUPS_KEY, JSON.stringify([...expandedGroups]));
+  } catch {
+    // localStorage unavailable
+  }
+}
+
+function ensureWorkspaceGroupExpanded(): void {
+  if (workspacePath && !expandedGroupsInitialized) {
+    expandedGroups.add(workspacePath);
+  }
+  if (currentSessionPath) {
+    const cur = currentSession();
+    if (cur?.cwd) expandedGroups.add(cur.cwd);
+  }
+  expandedGroupsInitialized = true;
+}
+
 function populateSidebar(): void {
+  ensureWorkspaceGroupExpanded();
+  els.sidebarWorkspaceIcon.innerHTML = folderIcon();
+  els.sidebarWorkspaceLabel.textContent = workspacePath ?? workspaceLabel ?? "—";
+  els.sidebarWorkspace.title = workspacePath
+    ? `${t("chooseFolder")}: ${workspacePath}`
+    : t("chooseFolder");
   renderSessionSidebar({
     listEl: els.sidebarSessions,
     sessions,
@@ -4340,6 +4400,7 @@ function populateSidebar(): void {
     labelFor: sessionLabel,
     relativeTime,
     icons: { pencil: pencilIcon(), trash: trashIcon() },
+    expandedGroups,
   });
 }
 
@@ -4715,6 +4776,9 @@ async function loadHistory(): Promise<boolean> {
     sessionRecovery.start();
   }
   flushLoadingLogs();
+  // session switch: the chat is rendered — drop the inline indicator now
+  // instead of waiting for the extension-log quiet window
+  if (loadingInline && loaded) endSessionLoading();
   // Errors and startup logs must not push an unanswered question out of view.
   if (loadingInteractivePending && inlineDialog?.el) {
     els.thread.appendChild(inlineDialog.el);
@@ -12414,6 +12478,7 @@ applyAppearancePrefs();
 initSidebarState();
 initSidebarWidth();
 initSidebarResizer();
+loadExpandedGroups();
 configureInlineDialogs({
   addMsg,
   enhanceCodeBlocks,

@@ -305,24 +305,108 @@ body:not(.sidebar-open) .session-sidebar {
   margin-right: 4px;
 }
 .sidebar-resizer {
-  position: absolute;
-  top: 0;
-  right: -3px;
-  width: 6px;
+  flex: 0 0 5px;
+  width: 5px;
+  margin-left: -2px;
+  margin-right: -2px;
   height: 100%;
   cursor: col-resize;
-  z-index: 5;
+  z-index: 20;
   touch-action: none;
+  transition: background-color var(--transition);
 }
 .sidebar-resizer:hover,
 .sidebar-resizer.dragging {
-  background: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+body:not(.sidebar-open) .sidebar-resizer {
+  display: none;
+}
+.sidebar-workspace-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 8px 6px;
+  padding: 6px 8px;
+  background: var(--input-bg);
+  color: var(--fg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: calc(12px * var(--font-scale, 1));
+  text-align: left;
+  min-width: 0;
+  transition:
+    background-color var(--transition),
+    border-color var(--transition),
+    color var(--transition);
+}
+.sidebar-workspace-btn:hover {
+  background: var(--hover);
+  border-color: var(--border-strong);
+  color: var(--fg);
+}
+.sidebar-workspace-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--fg-tertiary);
+}
+.sidebar-workspace-icon svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+.sidebar-workspace-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sidebar-group-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  padding: 10px 8px 4px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: var(--fg-tertiary);
+  font-size: calc(10.5px * var(--font-scale, 1));
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-align: left;
+}
+.sidebar-group-toggle:hover {
+  color: var(--fg-secondary);
+}
+.sidebar-group-chevron {
+  flex: 0 0 auto;
+  width: 10px;
+  display: inline-block;
+  transition: transform var(--transition);
+}
+.sidebar-group-toggle.expanded .sidebar-group-chevron {
+  transform: rotate(90deg);
+}
+.sidebar-group-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sidebar-group-count {
+  flex: 0 0 auto;
+  opacity: 0.8;
+  font-variant-numeric: tabular-nums;
 }
 body.sidebar-resizing {
   cursor: col-resize;
   user-select: none;
 }
-@media (max-width: 860px) {
+@media (max-width: 760px) {
   .sidebar-resizer {
     display: none;
   }

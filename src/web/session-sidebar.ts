@@ -1,4 +1,4 @@
-// Persistent left sidebar: sessions grouped by workspace for quick switching.
+// Persistent left sidebar: sessions grouped by workspace, collapsible groups.
 // Pure rendering: state and actions stay in main.ts.
 
 import type { SessionInfo } from "../ide/protocol.ts";
@@ -28,13 +28,12 @@ export interface SessionSidebarRenderOptions {
   labelFor: (s: SessionInfo) => string;
   relativeTime: (ms?: number) => string;
   icons: { pencil: string; trash: string };
+  /** workspace keys (cwd) whose group is expanded */
+  expandedGroups: ReadonlySet<string>;
 }
 
-function groupHeader(name: string): HTMLElement {
-  const head = document.createElement("div");
-  head.className = "sidebar-group-title";
-  head.textContent = name;
-  return head;
+function groupKey(cwd: string | undefined): string {
+  return cwd ?? "";
 }
 
 export function renderSessionSidebar(opts: SessionSidebarRenderOptions): void {
@@ -84,51 +83,77 @@ export function renderSessionSidebar(opts: SessionSidebarRenderOptions): void {
     return;
   }
 
-  // always grouped by workspace, so sessions of several folders coexist
-  let lastGroup: string | null = null;
+  // group sessions by workspace, preserving the most-recent order
+  const groups = new Map<string, SessionInfo[]>();
   for (const s of filtered) {
-    if (opts.currentIsNew && s.path === opts.currentPath) continue;
-    const groupName = sessionDirectoryName(s.cwd) || "…";
-    if (groupName !== lastGroup) {
-      const head = document.createElement("div");
-      head.className = "sidebar-group-title";
-      head.textContent = groupName;
-      head.title = s.cwd ?? "";
-      listEl.appendChild(head);
-      lastGroup = groupName;
-    }
-    const item = document.createElement("div");
-    item.className = "session-item";
-    item.dataset.path = s.path;
-    item.classList.toggle("active", s.path === opts.currentPath);
-    item.classList.toggle(
-      "in-workspace",
-      !!opts.workspacePath && !!s.cwd && samePath(s.cwd, opts.workspacePath),
-    );
-    const main = document.createElement("button");
-    main.type = "button";
-    main.className = "session-item-main";
-    const text = createSessionItemText(s, opts.displayLabel(s), opts.workspacePath);
-    const meta = document.createElement("span");
-    meta.className = "session-item-meta";
-    const count = s.messageCount ?? 0;
-    const rel = opts.relativeTime(s.lastActivity ?? s.mtime);
-    meta.textContent = [count > 0 ? `(${count})` : "", rel].filter(Boolean).join(" ");
-    main.append(text, meta);
+    const key = groupKey(s.cwd);
+    const bucket = groups.get(key);
+    if (bucket) bucket.push(s);
+    else groups.set(key, [s]);
+  }
 
-    const rename = document.createElement("button");
-    rename.type = "button";
-    rename.className = "session-item-action";
-    rename.dataset.action = "rename";
-    rename.title = labels.renameSession;
-    rename.innerHTML = opts.icons.pencil;
-    const del = document.createElement("button");
-    del.type = "button";
-    del.className = "session-item-action danger";
-    del.dataset.action = "delete";
-    del.title = labels.deleteSession;
-    del.innerHTML = opts.icons.trash;
-    item.append(main, rename, del);
-    listEl.appendChild(item);
+  const searching = opts.query.trim().length > 0;
+  for (const [key, items] of groups) {
+    const name = sessionDirectoryName(key) || "…";
+    const isCurrent = !!opts.workspacePath && !!key && samePath(key, opts.workspacePath);
+    // searching always reveals matching groups
+    const expanded = searching || opts.expandedGroups.has(key);
+
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "sidebar-group-toggle";
+    toggle.classList.toggle("expanded", expanded);
+    toggle.dataset.action = "toggle-group";
+    toggle.dataset.group = key;
+    toggle.title = key;
+    const chevron = document.createElement("span");
+    chevron.className = "sidebar-group-chevron";
+    chevron.textContent = "▸";
+    const groupName = document.createElement("span");
+    groupName.className = "sidebar-group-name";
+    groupName.textContent = name;
+    const count = document.createElement("span");
+    count.className = "sidebar-group-count";
+    count.textContent = `(${items.length})`;
+    toggle.append(chevron, groupName, count);
+    listEl.appendChild(toggle);
+
+    if (!expanded) continue;
+
+    for (const s of items) {
+      if (opts.currentIsNew && s.path === opts.currentPath) continue;
+      const item = document.createElement("div");
+      item.className = "session-item";
+      item.dataset.path = s.path;
+      item.classList.toggle("active", s.path === opts.currentPath);
+      item.classList.toggle("in-workspace", isCurrent);
+      const main = document.createElement("button");
+      main.type = "button";
+      main.className = "session-item-main";
+      const text = createSessionItemText(s, opts.displayLabel(s), opts.workspacePath);
+      const meta = document.createElement("span");
+      meta.className = "session-item-meta";
+      const msgCount = s.messageCount ?? 0;
+      const rel = opts.relativeTime(s.lastActivity ?? s.mtime);
+      meta.textContent = [msgCount > 0 ? `(${msgCount})` : "", rel]
+        .filter(Boolean)
+        .join(" ");
+      main.append(text, meta);
+
+      const rename = document.createElement("button");
+      rename.type = "button";
+      rename.className = "session-item-action";
+      rename.dataset.action = "rename";
+      rename.title = labels.renameSession;
+      rename.innerHTML = opts.icons.pencil;
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "session-item-action danger";
+      del.dataset.action = "delete";
+      del.title = labels.deleteSession;
+      del.innerHTML = opts.icons.trash;
+      item.append(main, rename, del);
+      listEl.appendChild(item);
+    }
   }
 }
