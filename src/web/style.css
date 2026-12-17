@@ -5714,3 +5714,31 @@ mark.search-hit {
 .child-session-status.error { color: var(--err); }
 .child-session-status.paused { color: var(--warn); }
 .child-session-status.running { color: var(--accent-text); }
+
+.child-sessions-toggle {
+  flex: 0 0 auto;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-tertiary);
+  font-family: inherit;
+  font-size: calc(11px * var(--font-scale, 1));
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color var(--transition),
+    color var(--transition);
+}
+.child-sessions-toggle:hover,
+.child-sessions-toggle:focus-visible {
+  background: var(--hover);
+  color: var(--accent-text);
+  outline: none;
+}

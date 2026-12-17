@@ -89,6 +89,8 @@
     "childStatusError": "errore",
     "childStatusPaused": "in pausa",
     "childSessionOpen": "Apri sessione figlia",
+    "childSessionsCollapse": "Comprimi sessioni figlie",
+    "childSessionsExpand": "Espandi sessioni figlie",
     "childSessionReadOnly": "Sola lettura",
     "childSessionUntitled": "Sessione figlia",
     "childSessionEmpty": "Nessun messaggio",

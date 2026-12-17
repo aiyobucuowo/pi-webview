@@ -90,6 +90,8 @@
     "childStatusError": "failed",
     "childStatusPaused": "paused",
     "childSessionOpen": "Open child session",
+    "childSessionsCollapse": "Collapse child sessions",
+    "childSessionsExpand": "Expand child sessions",
     "childSessionReadOnly": "Read-only",
     "childSessionUntitled": "Child session",
     "childSessionEmpty": "No messages",

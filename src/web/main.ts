@@ -5164,6 +5164,26 @@ let childSessionsFor: string | null = null;
 let childSessionsSeq = 0;
 let childSessionsTimer: number | null = null;
 let childSessionViewer: ChildSessionViewerController | null = null;
+const CHILD_SESSIONS_COLLAPSED_KEY = "pi-webview-child-sessions-collapsed";
+let childSessionsCollapsed = false;
+try {
+  childSessionsCollapsed = localStorage.getItem(CHILD_SESSIONS_COLLAPSED_KEY) === "1";
+} catch {
+  childSessionsCollapsed = false;
+}
+
+function toggleChildSessionsCollapsed(): void {
+  childSessionsCollapsed = !childSessionsCollapsed;
+  try {
+    localStorage.setItem(
+      CHILD_SESSIONS_COLLAPSED_KEY,
+      childSessionsCollapsed ? "1" : "0",
+    );
+  } catch {
+    // localStorage unavailable
+  }
+  renderChildSessionsBar();
+}
 
 function formatChildTokenCount(value?: number): string {
   if (!value) return "0";
@@ -5216,9 +5236,20 @@ function renderChildSessionsBar(): void {
   const count = document.createElement("span");
   count.className = "child-sessions-count";
   count.textContent = String(list.length);
-  head.append(title, count);
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "child-sessions-toggle";
+  toggle.setAttribute("aria-expanded", String(!childSessionsCollapsed));
+  toggle.title = childSessionsCollapsed
+    ? t("childSessionsExpand")
+    : t("childSessionsCollapse");
+  toggle.setAttribute("aria-label", toggle.title);
+  toggle.textContent = childSessionsCollapsed ? "▸" : "▾";
+  toggle.addEventListener("click", toggleChildSessionsCollapsed);
+  head.append(title, count, toggle);
   bar.appendChild(head);
 
+  if (childSessionsCollapsed) return;
   const rows = document.createElement("div");
   rows.className = "child-sessions-rows";
   bar.appendChild(rows);
