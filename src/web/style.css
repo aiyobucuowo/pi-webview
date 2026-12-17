@@ -421,62 +421,6 @@ body:not(.sidebar-open) .sidebar-resizer {
   background: var(--hover);
   color: var(--err);
 }
-.sidebar-hidden-wrap {
-  flex: 0 0 auto;
-  padding: 0 8px 10px;
-}
-.sidebar-hidden-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin-top: 4px;
-  max-height: 180px;
-  overflow-y: auto;
-}
-.sidebar-hidden-item {
-  display: block;
-  width: 100%;
-  padding: 4px 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--fg-secondary);
-  font-size: calc(11.5px * var(--font-scale, 1));
-  text-align: left;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
-}
-.sidebar-hidden-item:hover {
-  background: var(--hover);
-  border-color: var(--accent);
-  color: var(--fg);
-}
-.sidebar-hidden-all {
-  color: var(--accent-text);
-  border-style: dashed;
-}
-.sidebar-hidden-btn {
-  flex: 0 0 auto;
-  width: 100%;
-  margin: 0;
-  padding: 5px 8px;
-  border: 1px dashed var(--border);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--fg-tertiary);
-  font-size: calc(11px * var(--font-scale, 1));
-  cursor: pointer;
-  text-align: left;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.sidebar-hidden-btn:hover {
-  color: var(--fg-secondary);
-  border-color: var(--border-strong);
-}
 .sidebar-group-toggle {
   display: flex;
   align-items: center;

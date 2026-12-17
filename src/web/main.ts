@@ -336,11 +336,6 @@ const els = {
   sidebarCollapse: document.getElementById("sidebar-collapse") as HTMLButtonElement,
   sidebarSearch: document.getElementById("sidebar-search") as HTMLInputElement,
   sidebarSessions: document.getElementById("sidebar-sessions") as HTMLDivElement,
-  sidebarHiddenWrap: document.getElementById(
-    "sidebar-hidden-wrap",
-  ) as HTMLDivElement,
-  sidebarHidden: document.getElementById("sidebar-hidden") as HTMLButtonElement,
-  sidebarHiddenList: document.getElementById("sidebar-hidden-list") as HTMLDivElement,
   hiddenWorkspacesTitle: document.getElementById(
     "settings-hidden-workspaces-title",
   ) as HTMLDivElement,
@@ -2428,43 +2423,8 @@ function restoreHiddenWorkspace(workspace: string): void {
   populateSidebar();
 }
 
-function renderSidebarHidden(): void {
-  const has = hiddenWorkspaces.length > 0;
-  els.sidebarHiddenWrap.hidden = !has;
-  els.sidebarHidden.textContent = has
-    ? tpl(t("sidebarHiddenWorkspaces"), { n: String(hiddenWorkspaces.length) })
-    : "";
-  els.sidebarHidden.title = hiddenWorkspaces.join("\n");
-  els.sidebarHiddenList.textContent = "";
-  if (!has) {
-    els.sidebarHiddenList.hidden = true;
-    return;
-  }
-  for (const workspace of hiddenWorkspaces) {
-    const item = document.createElement("button");
-    item.type = "button";
-    item.className = "sidebar-hidden-item";
-    item.textContent = workspace;
-    item.title = workspace;
-    item.addEventListener("click", () => restoreHiddenWorkspace(workspace));
-    els.sidebarHiddenList.appendChild(item);
-  }
-  const all = document.createElement("button");
-  all.type = "button";
-  all.className = "sidebar-hidden-item sidebar-hidden-all";
-  all.textContent = t("showAllHiddenWorkspaces");
-  all.addEventListener("click", () => {
-    hiddenWorkspaces = [];
-    renderHiddenWorkspacesSettings();
-    persistWebviewConfig({ hiddenWorkspaces });
-    populateSidebar();
-  });
-  els.sidebarHiddenList.appendChild(all);
-}
-
 function renderHiddenWorkspacesSettings(): void {
   els.hiddenWorkspacesList.textContent = "";
-  renderSidebarHidden();
   if (hiddenWorkspaces.length === 0) {
     const empty = document.createElement("span");
     empty.className = "hidden-status-empty";
@@ -3409,10 +3369,6 @@ els.sidebarWorkspace.addEventListener("click", () => {
   void changeWorkspace();
 });
 
-els.sidebarHidden.addEventListener("click", () => {
-  els.sidebarHiddenList.hidden = !els.sidebarHiddenList.hidden;
-});
-
 els.loadOlder.addEventListener("click", () => {
   void loadOlderHistory();
 });
@@ -3544,9 +3500,9 @@ async function deleteSessionFlow(path: string): Promise<void> {
     // writing to the old file before it is unlinked.
     if (isCurrent) {
       els.thread.textContent = "";
-    renderedWindowKey = null;
-    historyWindow = null;
-    updateLoadOlderButton();
+      renderedWindowKey = null;
+      historyWindow = null;
+      updateLoadOlderButton();
       try {
         const response = await rpcRequest({ type: "new_session" });
         if (response.success) {
@@ -4519,7 +4475,6 @@ function populateSidebar(): void {
     renderHiddenWorkspacesSettings();
     persistWebviewConfig({ hiddenWorkspaces });
   }
-  renderSidebarHidden();
   els.sidebarWorkspaceIcon.innerHTML = folderIcon();
   els.sidebarWorkspaceLabel.textContent = workspacePath ?? workspaceLabel ?? "—";
   els.sidebarWorkspace.title = workspacePath
