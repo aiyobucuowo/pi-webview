@@ -454,11 +454,6 @@
     "quickPhrasesTitle": "Quick phrases",
     "quickPhrasesNote": "One phrase per line: shown as pills above the composer. Click a pill to insert it.",
     "quickPhrasesPlaceholder": "继续\n总结一下",
-    "hideWorkspace": "Hide this workspace from the sidebar (sessions are kept)",
-    "settingsHiddenWorkspacesTitle": "Hidden workspaces",
-    "settingsHiddenWorkspacesNote": "Workspaces hidden from the session sidebar. Click a workspace to show it again.",
-    "settingsHiddenWorkspacesEmpty": "No hidden workspaces.",
-    "settingsHiddenWorkspacesRestore": "Show workspace: {workspace}",
     "chatTab": "Chat",
     "fileTabClose": "Close tab",
     "cmdDescNew": "Start a new session",
@@ -498,6 +493,7 @@
     "treeButton": "Session tree",
     "cloneSession": "Clone current session",
     "treeNavigateBusy": "Finish the current task before navigating the session tree.",
-    "treeNavigateFailed": "Tree navigation failed or was cancelled."
+    "treeNavigateFailed": "Tree navigation failed or was cancelled.",
+    "closeWorkspace": "Close this workspace (sessions are kept)"
   }
 }

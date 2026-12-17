@@ -342,15 +342,6 @@ const els = {
   sidebarCollapse: document.getElementById("sidebar-collapse") as HTMLButtonElement,
   sidebarSearch: document.getElementById("sidebar-search") as HTMLInputElement,
   sidebarSessions: document.getElementById("sidebar-sessions") as HTMLDivElement,
-  hiddenWorkspacesTitle: document.getElementById(
-    "settings-hidden-workspaces-title",
-  ) as HTMLDivElement,
-  hiddenWorkspacesNote: document.getElementById(
-    "settings-hidden-workspaces-note",
-  ) as HTMLDivElement,
-  hiddenWorkspacesList: document.getElementById(
-    "settings-hidden-workspaces-list",
-  ) as HTMLDivElement,
   sidebarResizer: document.getElementById("sidebar-resizer") as HTMLDivElement,
   loadOlder: document.getElementById("load-older") as HTMLButtonElement,
   filesBtn: document.getElementById("btn-files") as HTMLButtonElement,
@@ -1413,7 +1404,7 @@ let allowRemoteNpmUpdates = false;
 let dangerouslyAllowAllNpmScripts = false;
 /** RPC setStatus keys hidden by the user (the only stable source id RPC exposes) */
 let hiddenStatusKeys: string[] = [];
-let hiddenWorkspaces: string[] = [];
+let openWorkspaces: string[] = [];
 let sessionNotificationsOverride: "desktop" | "vscode" | "off" | undefined;
 let currentSessionSettings: SessionSettings = {};
 let sessionSettingsNeedPersistence = false;
@@ -2370,9 +2361,6 @@ function applyUiStrings(): void {
   els.hiddenStatusTitle.textContent = t("settingsHiddenStatusGroup");
   els.hiddenStatusNote.textContent = t("settingsHiddenStatusNote");
   renderHiddenStatusSettings();
-  els.hiddenWorkspacesTitle.textContent = t("settingsHiddenWorkspacesTitle");
-  els.hiddenWorkspacesNote.textContent = t("settingsHiddenWorkspacesNote");
-  renderHiddenWorkspacesSettings();
   renderSpeechSettings();
   renderSpeechButton();
   updateStatus();
@@ -2453,31 +2441,27 @@ function normalizeWorkspaceList(value: unknown): string[] {
     .filter(Boolean);
 }
 
-function restoreHiddenWorkspace(workspace: string): void {
-  hiddenWorkspaces = hiddenWorkspaces.filter((entry) => entry !== workspace);
-  renderHiddenWorkspacesSettings();
-  persistWebviewConfig({ hiddenWorkspaces });
-  populateSidebar();
+function isWorkspaceOpen(path: string | null | undefined): boolean {
+  if (!path) return false;
+  return openWorkspaces.some((entry) => samePath(entry, path));
 }
 
-function renderHiddenWorkspacesSettings(): void {
-  els.hiddenWorkspacesList.textContent = "";
-  if (hiddenWorkspaces.length === 0) {
-    const empty = document.createElement("span");
-    empty.className = "hidden-status-empty";
-    empty.textContent = t("settingsHiddenWorkspacesEmpty");
-    els.hiddenWorkspacesList.appendChild(empty);
-    return;
-  }
-  for (const workspace of hiddenWorkspaces) {
-    const restore = document.createElement("button");
-    restore.type = "button";
-    restore.className = "hidden-status-restore";
-    restore.textContent = workspace;
-    restore.title = tpl(t("settingsHiddenWorkspacesRestore"), { workspace });
-    restore.addEventListener("click", () => restoreHiddenWorkspace(workspace));
-    els.hiddenWorkspacesList.appendChild(restore);
-  }
+function addOpenWorkspace(path: string | null | undefined): boolean {
+  if (!path || isWorkspaceOpen(path)) return false;
+  openWorkspaces = [...openWorkspaces, path];
+  persistWebviewConfig({ openWorkspaces });
+  return true;
+}
+
+function closeWorkspace(path: string): void {
+  if (!path) return;
+  // the active workspace / the current session folder cannot be closed
+  if (workspacePath && samePath(path, workspacePath)) return;
+  const currentCwd = currentSession()?.cwd;
+  if (currentCwd && samePath(path, currentCwd)) return;
+  openWorkspaces = openWorkspaces.filter((entry) => !samePath(entry, path));
+  persistWebviewConfig({ openWorkspaces });
+  populateSessionMenu();
 }
 
 let linkTooltipMaxChars = DEFAULT_LINK_TOOLTIP_MAX_CHARS;
@@ -2587,7 +2571,7 @@ async function requestConfig(): Promise<void> {
       cfg.browserToolPermissions,
     );
     hiddenStatusKeys = normalizeHiddenStatusKeys(cfg.hiddenStatusKeys);
-    hiddenWorkspaces = normalizeWorkspaceList(cfg.hiddenWorkspaces);
+    openWorkspaces = normalizeWorkspaceList(cfg.openWorkspaces);
     applySpeechConfig(cfg.speechToText);
     renderStatusSlots();
     applyUiStrings();
@@ -2610,7 +2594,7 @@ function handleIdeResponse(res: IdeResponse): void {
       "fontMono" in cfg ||
       "quickPhrases" in cfg ||
       "promptTemplates" in cfg ||
-      "hiddenWorkspaces" in cfg ||
+      "openWorkspaces" in cfg ||
       "threadWidth" in cfg
     ) {
       if ("palette" in cfg) palettePref = normalizePalette(cfg.palette);
@@ -2671,7 +2655,7 @@ function handleIdeResponse(res: IdeResponse): void {
     }
     if (Object.prototype.hasOwnProperty.call(cfg, "hiddenStatusKeys")) {
       hiddenStatusKeys = normalizeHiddenStatusKeys(cfg.hiddenStatusKeys);
-    hiddenWorkspaces = normalizeWorkspaceList(cfg.hiddenWorkspaces);
+    openWorkspaces = normalizeWorkspaceList(cfg.openWorkspaces);
       renderStatusSlots();
     }
     if (Object.prototype.hasOwnProperty.call(cfg, "speechToText")) {
@@ -3371,15 +3355,12 @@ els.sidebarSessions.addEventListener("click", (e) => {
     populateSidebar();
     return;
   }
-  if (action?.dataset.action === "hide-group") {
+  if (action?.dataset.action === "close-group") {
     const group = action.dataset.group ?? "";
-    if (group && !hiddenWorkspaces.some((entry) => samePath(entry, group))) {
-      hiddenWorkspaces = [...hiddenWorkspaces, group];
+    if (group) {
       expandedGroups.delete(group);
       saveExpandedGroups();
-      renderHiddenWorkspacesSettings();
-      persistWebviewConfig({ hiddenWorkspaces });
-      populateSidebar();
+      closeWorkspace(group);
     }
     return;
   }
@@ -4318,9 +4299,10 @@ function populateSessionMenu(): void {
     // if it is NEW it is already represented by the highlighted action row above
     const list = [...sessions].filter(
       (s) =>
-        filterMode === "all" ||
-        !workspacePath ||
-        (!!s.cwd && samePath(s.cwd, workspacePath)),
+        (!s.cwd || isWorkspaceOpen(s.cwd)) &&
+        (filterMode === "all" ||
+          !workspacePath ||
+          (!!s.cwd && samePath(s.cwd, workspacePath))),
     );
     if (
       currentSessionPath &&
@@ -4529,18 +4511,10 @@ function populateSidebar(): void {
   ensureWorkspaceGroupExpanded();
   filePanel?.syncWorkspace();
   fileTabs?.syncWorkspace(workspacePath);
-  // the current workspace and the current session's folder are never hidden
-  const keepVisible = [workspacePath, currentSession()?.cwd].filter(
-    (entry): entry is string => !!entry,
-  );
-  const stillHidden = hiddenWorkspaces.filter(
-    (entry) => !keepVisible.some((visible) => samePath(visible, entry)),
-  );
-  if (stillHidden.length !== hiddenWorkspaces.length) {
-    hiddenWorkspaces = stillHidden;
-    renderHiddenWorkspacesSettings();
-    persistWebviewConfig({ hiddenWorkspaces });
-  }
+  // whitelist: the active workspace and the current session's folder are
+  // always opened (and persisted) in the sidebar
+  addOpenWorkspace(workspacePath);
+  addOpenWorkspace(currentSession()?.cwd);
   els.sidebarWorkspaceIcon.innerHTML = folderIcon();
   els.sidebarWorkspaceLabel.textContent = workspacePath ?? workspaceLabel ?? "—";
   els.sidebarWorkspace.title = workspacePath
@@ -4562,14 +4536,14 @@ function populateSidebar(): void {
       noOptions: t("noOptions"),
       renameSession: t("renameSession"),
       deleteSession: t("deleteSession"),
-      hideWorkspace: t("hideWorkspace"),
+      closeWorkspace: t("closeWorkspace"),
     },
     displayLabel: sessionDisplayLabel,
     labelFor: sessionLabel,
     relativeTime,
     icons: { pencil: pencilIcon(), trash: trashIcon() },
     expandedGroups,
-    hiddenWorkspaces: new Set(hiddenWorkspaces),
+    openWorkspaces: new Set(openWorkspaces),
   });
 }
 

@@ -24,7 +24,7 @@ import { getTrust } from "./trust.ts";
 export const DEFAULT_CONFIG: UserConfig = {
   theme: "dark",
   quickPhrases: ["继续", "总结一下", "写个测试"],
-  hiddenWorkspaces: [],
+  openWorkspaces: [],
   promptTemplates: [],
   palette: "warm",
   fontSize: 14,
@@ -189,7 +189,10 @@ export class ConfigStore {
   private read(): UserConfig {
     try {
       const raw = readFileSync(this.configPath(), "utf-8");
-      const parsed = JSON.parse(raw) as Partial<UserConfig>;
+      const parsed = JSON.parse(raw) as Partial<UserConfig> & {
+        hiddenWorkspaces?: unknown;
+      };
+      delete parsed.hiddenWorkspaces;
       return {
         ...DEFAULT_CONFIG,
         ...parsed,
@@ -197,7 +200,7 @@ export class ConfigStore {
         fontSize: normalizeFontSize(parsed.fontSize),
         threadWidth: normalizeThreadWidth(parsed.threadWidth),
         quickPhrases: normalizeQuickPhrases(parsed.quickPhrases),
-        hiddenWorkspaces: normalizeStringList(parsed.hiddenWorkspaces),
+        openWorkspaces: normalizeStringList(parsed.openWorkspaces),
         promptTemplates: normalizePromptTemplates(parsed.promptTemplates),
         timeFormat: normalizeTimeFormat(parsed.timeFormat),
         speechToText: normalizeSpeechToTextConfig(parsed.speechToText),

@@ -496,8 +496,8 @@ export interface UserConfig {
   theme: ThemePreference;
   /** quick phrases shown as pills above the composer */
   quickPhrases?: string[];
-  /** workspace folders hidden from the session sidebar (sessions are kept) */
-  hiddenWorkspaces?: string[];
+  /** workspace folders opened in the sidebar (whitelist; others are hidden) */
+  openWorkspaces?: string[];
   /** prompt templates (cards / picker) */
   promptTemplates?: PromptTemplate[];
   /** dark palette preset (default "warm") */

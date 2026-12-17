@@ -12,7 +12,7 @@ export interface SessionSidebarLabels {
   noOptions: string;
   renameSession: string;
   deleteSession: string;
-  hideWorkspace: string;
+  closeWorkspace: string;
 }
 
 export interface SessionSidebarRenderOptions {
@@ -31,8 +31,8 @@ export interface SessionSidebarRenderOptions {
   icons: { pencil: string; trash: string };
   /** workspace keys (cwd) whose group is expanded */
   expandedGroups: ReadonlySet<string>;
-  /** workspace keys (cwd) hidden by the user */
-  hiddenWorkspaces: ReadonlySet<string>;
+  /** workspace keys (cwd) currently open (whitelist) */
+  openWorkspaces: ReadonlySet<string>;
 }
 
 function groupKey(cwd: string | undefined): string {
@@ -97,7 +97,7 @@ export function renderSessionSidebar(opts: SessionSidebarRenderOptions): void {
 
   const searching = opts.query.trim().length > 0;
   for (const [key, items] of groups) {
-    if (key && opts.hiddenWorkspaces.has(key)) continue;
+    if (key && !opts.openWorkspaces.has(key)) continue;
     const name = sessionDirectoryName(key) || "…";
     const isCurrent = !!opts.workspacePath && !!key && samePath(key, opts.workspacePath);
     // searching always reveals matching groups
@@ -123,15 +123,15 @@ export function renderSessionSidebar(opts: SessionSidebarRenderOptions): void {
     count.textContent = `(${items.length})`;
     toggle.append(chevron, groupName, count);
     head.appendChild(toggle);
-    if (key) {
-      const hide = document.createElement("button");
-      hide.type = "button";
-      hide.className = "sidebar-group-hide";
-      hide.dataset.action = "hide-group";
-      hide.dataset.group = key;
-      hide.title = labels.hideWorkspace;
-      hide.textContent = "✕";
-      head.appendChild(hide);
+    if (key && !isCurrent) {
+      const close = document.createElement("button");
+      close.type = "button";
+      close.className = "sidebar-group-hide";
+      close.dataset.action = "close-group";
+      close.dataset.group = key;
+      close.title = labels.closeWorkspace;
+      close.textContent = "✕";
+      head.appendChild(close);
     }
     listEl.appendChild(head);
 

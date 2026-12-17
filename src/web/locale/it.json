@@ -453,11 +453,6 @@
     "quickPhrasesTitle": "Frasi rapide",
     "quickPhrasesNote": "Una frase per riga: appaiono come pillole sopra l'input. Clicca per inserirla.",
     "quickPhrasesPlaceholder": "Continua\nRiassumi",
-    "hideWorkspace": "Nascondi questa cartella dalla barra laterale (le sessioni restano)",
-    "settingsHiddenWorkspacesTitle": "Cartelle nascoste",
-    "settingsHiddenWorkspacesNote": "Cartelle nascoste dalla barra delle sessioni. Clicca per mostrarle di nuovo.",
-    "settingsHiddenWorkspacesEmpty": "Nessuna cartella nascosta.",
-    "settingsHiddenWorkspacesRestore": "Mostra cartella: {workspace}",
     "chatTab": "Chat",
     "fileTabClose": "Chiudi scheda",
     "cmdDescNew": "Nuova sessione",
@@ -497,6 +492,7 @@
     "treeButton": "Albero sessione",
     "cloneSession": "Clona la sessione corrente",
     "treeNavigateBusy": "Completa l'attività corrente prima di navigare l'albero della sessione.",
-    "treeNavigateFailed": "Navigazione dell'albero fallita o annullata."
+    "treeNavigateFailed": "Navigazione dell'albero fallita o annullata.",
+    "closeWorkspace": "Chiudi questa cartella (le sessioni restano)"
   }
 }
