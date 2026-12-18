@@ -53,7 +53,6 @@ import {
 } from "./message-timestamps.ts";
 import {
   displayMessageContent,
-  historyToolResultContent,
   hasPresentedContent,
   imageContentBlocks,
   toolExecutionEndContent,
@@ -221,6 +220,8 @@ import {
   type PendingToolOutput,
 } from "./presented-ui.ts";
 import { createCompactionController } from "./compaction-controller.ts";
+import { createHistoryRenderer } from "./history-renderer.ts";
+import { contentToText } from "./session-content.ts";
 import {
   collapseFooterBindings,
   configureCollapseFooterUi,
@@ -255,7 +256,7 @@ import {
   WAITING_RESPONSE_DELAY_MS,
   waitingResponseDelayRemaining,
   waitingResponseRestartAt,
-  visibleThinkingContent,
+  type AgenticBlock,
   type AgenticCounts,
   type AgenticItemState,
   type AgenticMetric,
@@ -292,8 +293,6 @@ import { TrailingToolOutputResolver } from "./tool-output-resolver.ts";
 import {
   isAbortedAssistantMessage,
   isAgentStopEntry,
-  isAgentStopMessage,
-  stoppedHistoryMessages,
   withAgentStopEntries,
 } from "../ide/agent-stop.ts";
 import {
@@ -4189,16 +4188,6 @@ function scrollToBottom(force = false): void {
 const chatSizeObserver = new ResizeObserver(() => scrollToBottom());
 chatSizeObserver.observe(els.thread);
 
-interface AgenticBlock {
-  wrapper: HTMLElement;
-  root: HTMLElement;
-  body: HTMLElement;
-  spinner: HTMLElement | null;
-  timer: HTMLElement;
-  startedAt: number | null;
-  clock: ReturnType<typeof setInterval> | null;
-}
-
 const AGENTIC_METRICS: AgenticMetric[] = ["thought", "read", "write", "bash", "tools"];
 const AGENTIC_LABELS: Record<AgenticMetric, string> = {
   thought: "agenticThought",
@@ -7900,32 +7889,6 @@ function renderIdeEvent(evt: IdeEvent): void {
 
 // --- history (after session switch / at first load) ------------------------
 
-type HistoryBlock = {
-  type: string;
-  text?: string;
-  thinking?: string;
-  id?: string;
-  name?: string;
-  arguments?: unknown;
-};
-
-function contentToText(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (Array.isArray(content)) {
-    return content
-      .map((b) => {
-        const block = b as HistoryBlock;
-        if (typeof block.text === "string") return block.text;
-        if (block.type === "thinking" && typeof block.thinking === "string")
-          return block.thinking;
-        return "";
-      })
-      .join("\n")
-      .trim();
-  }
-  return "";
-}
-
 // Drop detached DOM references and timers before restoring the live tail.
 function resetRemotePresentation(): void {
   closeInlineDialog();
@@ -7944,352 +7907,84 @@ function renderHistory(
   running = false,
   keepScroll = false,
 ): void {
-  if (!keepScroll) fileTabs?.switchToChat();
-  renderingHistory = true;
-  // The history may arrive while a startup extension is still waiting for
-  // input. Rebuilding the thread must not silently discard its live dialog.
-  const pendingDialog = inlineDialog?.el;
-  trailingToolOutputs.clear();
-  finishRunningAgenticBlocks();
-  historyView.renderedState = null;
-  els.thread.textContent = "";
-  activeAgenticBlock = null;
-  agenticRunStartedAt = 0;
-  let historyAgenticBlock: AgenticBlock | null = null;
-  let historyAgenticStartedAt = 0;
-  const finishHistoryAgenticBlock = (endedAt: number): void => {
-    if (!historyAgenticBlock) return;
-    const duration =
-      historyAgenticStartedAt > 0 && endedAt >= historyAgenticStartedAt
-        ? endedAt - historyAgenticStartedAt
-        : undefined;
-    finishAgenticBlock(historyAgenticBlock, duration);
-    historyAgenticBlock = null;
-    historyAgenticStartedAt = 0;
-  };
-  const ensureHistoryAgenticBlock = (startedAt: number): AgenticBlock => {
-    if (!historyAgenticBlock?.root.isConnected) {
-      historyAgenticBlock = createAgenticBlock();
-      historyAgenticStartedAt = startedAt;
-    }
-    return historyAgenticBlock;
-  };
-  const historyTrailingOutputs = new TrailingToolOutputResolver<PendingToolOutput>();
-  historyTrailingOutputs.beginRun();
-  let historyStopShown = false;
-  const showHistoryStop = (endedAt: number): void => {
-    historyTrailingOutputs.stop();
-    finishHistoryAgenticBlock(endedAt);
-    // A persisted marker can follow an assistant with stopReason "aborted".
-    if (!historyStopShown) appendAgentStopEvent();
-    historyStopShown = true;
-  };
-  const promoteHistoryTrailingOutputs = (): void => {
-    const outputs = historyTrailingOutputs.settle();
-    if (outputs.length === 0) return;
-    finishHistoryAgenticBlock(lastTs);
-    promoteToolOutputs(outputs);
-  };
-  let historyToolOutputSequence = 0;
-  const stoppedMessages = stoppedHistoryMessages(messages);
-  toolCardsById.clear();
-  clearToolTimers();
-  toolOutputPre.clear();
-  toolStartTimes.clear();
-  askUserInfoByTool.clear();
-  askUserQuestionCounter = 0;
-  currentAskUserToolId = "";
-  // timestamp of the last processed message (to estimate the thinking
-  // duration: gap from the previous message to the current assistant message)
-  let lastTs = 0;
-  for (const m of messages) {
-    const msg = m as {
-      role?: string;
-      content?: unknown;
-      toolName?: string;
-      output?: string;
-      command?: string;
-      isError?: boolean;
-    };
-    const ts = parseTs(msg);
-    const stoppedSegment = stoppedMessages.has(m);
-    if (stoppedSegment && msg.role !== "user") historyTrailingOutputs.stop();
-    if (isAgentStopMessage(msg)) {
-      showHistoryStop(ts || lastTs);
-      if (ts > 0) lastTs = ts;
-      continue;
-    }
-    if (msg.role === "user") {
-      promoteHistoryTrailingOutputs();
-      historyTrailingOutputs.beginRun();
-      if (stoppedSegment) historyTrailingOutputs.stop();
-      historyStopShown = false;
-      finishHistoryAgenticBlock(lastTs);
-      renderUserContent(msg.content, ts);
-    } else if (
-      msg.role === "custom" &&
-      (msg as { display?: unknown }).display !== false
-    ) {
-      // legacy "pi-webview-startup" custom messages (older extension versions
-      // wrote them into the session): the banner is pure UI now, never
-      // persisted — skip silently
-      if ((msg as { customType?: string }).customType === "pi-webview-startup") {
-        continue;
-      }
-      promoteHistoryTrailingOutputs();
-      // message injected from another session (session-control send):
-      // collapsible card like the tools, also in history (otherwise it
-      // would disappear on reload)
-      const raw = contentToText(msg.content);
-      const text = raw.replace(/<sender_info>[\s\S]*?<\/sender_info>/g, "").trim();
-      if (!text) continue;
-      historyTrailingOutputs.beginRun();
-      if (stoppedSegment) historyTrailingOutputs.stop();
-      else historyStopShown = false;
-      finishHistoryAgenticBlock(lastTs);
-      const wrapper = addMsg("user", null, ts);
-      const card = buildSessionCard(
-        (msg as { customType?: string }).customType ?? "session",
-        text,
-      );
-      card.style.width = "100%";
-      wrapper.appendChild(card);
-    } else if (msg.role === "assistant") {
-      const aborted = isAbortedAssistantMessage(msg);
-      if (aborted) historyTrailingOutputs.stop();
-      const blocks = Array.isArray(msg.content) ? (msg.content as HistoryBlock[]) : [];
-      const assistantTs = parseTs(msg);
-      // estimated thinking duration: gap from the previous message (last
-      // processed — user or toolResult) to the timestamp of this one
-      const thinkDur =
-        assistantTs > 0 && lastTs > 0 && assistantTs >= lastTs ? assistantTs - lastTs : 0;
-      const textParts: string[] = [];
-      const thinkingCards: HTMLElement[] = [];
-      const toolGroups: Array<{ name: string; cards: HTMLElement[] }> = [];
-      for (const b of blocks) {
-        if (b.type === "text" && typeof b.text === "string") textParts.push(b.text);
-        else if (b.type === "thinking") {
-          const thinking = visibleThinkingContent(b.thinking);
-          if (thinking) {
-            thinkingCards.push(buildThinkingCard(thinking, thinkDur, agenticThinking));
-          }
-        } else if (b.type === "toolCall" && typeof b.name === "string") {
-          // same construction as the runtime; args can be a JSON string or an object
-          const raw = b.arguments;
-          const argsJson = typeof raw === "string" ? raw : JSON.stringify(raw ?? {});
-          const card = buildToolCard(
-            { id: b.id ?? "", name: b.name, args: argsJson },
-            !(agenticThinking && b.name !== "ask_user"),
-            agenticThinking && b.name !== "ask_user",
-          );
-          // registers the card by id: the next toolResult appends its
-          // result (same display as the runtime)
-          if (b.id) toolCardsById.set(b.id, card);
-          if (b.id && assistantTs > 0) toolStartTimes.set(b.id, assistantTs);
-          // ask_user with N questions → N cards (header = question, then answer)
-          if (b.name === "ask_user" && b.id) {
-            const questions = parseAskUserQuestions(argsJson);
-            if (questions && questions.length > 0) {
-              const cards = splitAskUserCard(card, b.id, questions);
-              toolGroups.push({ name: b.name, cards });
-              continue;
-            }
-          }
-          // write: +N lines (pi does not save the diff → computed from the args)
-          if (b.name === "write") {
-            renderWriteLines(card, writeLinesFromArgs(argsJson));
-          }
-          toolGroups.push({ name: b.name, cards: [card] });
-        }
-      }
-      const text = textParts.join("\n").trim();
-      const images = imageContentBlocks(msg.content);
-      const toolCards = toolGroups.flatMap((group) => group.cards);
-      if (text || images.length > 0) {
-        historyTrailingOutputs.assistantVisible(text, images.length > 0);
-      } else if (toolCards.length > 0) historyTrailingOutputs.assistantToolCall();
-      if (
-        !text &&
-        images.length === 0 &&
-        thinkingCards.length === 0 &&
-        toolCards.length === 0
-      ) {
-        if (aborted) showHistoryStop(assistantTs || lastTs);
-        if (ts > 0) lastTs = ts;
-        continue;
-      }
-
-      if (agenticThinking) {
-        if (thinkingCards.length > 0) {
-          const agenticBlock = ensureHistoryAgenticBlock(lastTs);
-          for (const card of thinkingCards) {
-            agenticBlock.body.appendChild(card);
-            registerAgenticThought(card, aborted ? "interrupted" : "success");
-          }
-        }
-
-        // Visible model content always terminates the preceding consecutive chain.
-        if (text || images.length > 0) {
-          finishHistoryAgenticBlock(assistantTs);
-          const wrapper = addMsg("assistant", null, assistantTs);
-          if (text) {
-            const md = document.createElement("div");
-            md.className = "md";
-            md.innerHTML = renderMarkdown(text);
-            enhanceCodeBlocks(md);
-            wrapper.appendChild(md);
-          }
-          presentedUi.appendChatImages(wrapper, images);
-        }
-
-        for (const group of toolGroups) {
-          if (group.name === "ask_user") {
-            finishHistoryAgenticBlock(assistantTs);
-            const wrapper = addMsg("assistant");
-            for (const card of group.cards) wrapper.appendChild(card);
-            continue;
-          }
-          const agenticBlock = ensureHistoryAgenticBlock(assistantTs || lastTs);
-          for (const card of group.cards) {
-            agenticBlock.body.appendChild(card);
-            registerAgenticTool(card, group.name);
-          }
-        }
-      } else {
-        const wrapper = addMsg("assistant");
-        // 3px aggregation evaluated at creation: the message starts with
-        // thinking/tool and the previous one ends with thinking/tool.
-        const startsThinkTool =
-          thinkingCards.length > 0 || (text === "" && toolCards.length > 0);
-        const prevMsg = wrapper.previousElementSibling;
-        if (
-          startsThinkTool &&
-          prevMsg?.classList.contains("msg") &&
-          msgEndsWithThinkTool(prevMsg as Element)
-        ) {
-          wrapper.classList.add("tool-chain");
-          wrapper.style.marginTop = "-11px";
-        }
-        for (const card of thinkingCards) wrapper.appendChild(card);
-        if (text) {
-          const md = document.createElement("div");
-          md.className = "md";
-          md.innerHTML = renderMarkdown(text);
-          enhanceCodeBlocks(md);
-          wrapper.appendChild(md);
-        }
-        presentedUi.appendChatImages(wrapper, images);
-        for (const card of toolCards) wrapper.appendChild(card);
-      }
-      // failed turn (provider error): the session entry keeps the error —
-      // surface it in history too (terminal parity)
-      const errMsg =
-        (msg as { errorMessage?: unknown }).errorMessage ??
-        (msg as { message?: { errorMessage?: unknown } }).message?.errorMessage;
-      if (aborted) {
-        showHistoryStop(assistantTs || lastTs);
-      } else if (typeof errMsg === "string" && errMsg.length > 0) {
-        appendSystemBox("error", errMsg);
-      }
-    } else if (msg.role === "toolResult" || msg.role === "bashExecution") {
-      const content =
-        msg.role === "bashExecution"
-          ? displayMessageContent(String(msg.output ?? msg.command ?? ""))
-          : historyToolResultContent(msg);
-      const output = content.text;
-      const tcId = (msg as { toolCallId?: string }).toolCallId;
-      const card = tcId ? toolCardsById.get(tcId) : undefined;
-      let renderedCard = card;
-      if (card && tcId) {
-        forEachToolCard(tcId, (c) =>
-          setToolExecutionStatus(c, msg.isError === true ? "error" : "success"),
-        );
-        const start = toolStartTimes.get(tcId);
-        const ts = parseTs(msg);
-        // ask_user: distribute the result per question (header → answer,
-        // segment in the body) and timer on ALL the cards — final state at resume
-        if (distributeAskUserResult(tcId, output)) {
-          renderToolResultImages(card, content.images);
-          if (start !== undefined && ts > 0 && ts >= start) {
-            forEachToolCard(tcId, (c) => {
-              const timerEl = c.querySelector<HTMLElement>(".tool-timer");
-              if (timerEl) timerEl.textContent = fmtToolTime(ts - start);
-            });
-          }
-          scrollToBottom();
-        } else {
-          // Result inside the tool card, using the same text/image renderer as
-          // the live tool_execution_end path.
-          renderToolResultContent(card, tcId, content);
-          // diff badge (edit): il diff è nei details a livello message
-          const det = (msg as { details?: { diff?: string; exitCode?: unknown } })
-            .details;
-          const diff = det?.diff;
-          if (diff) renderToolDiff(card, diff);
-          // durata reale del tool: timestamp toolResult − timestamp assistant
-          if (start !== undefined && ts > 0 && ts >= start) {
-            const timerEl = card.querySelector<HTMLElement>(".tool-timer");
-            if (timerEl) timerEl.textContent = fmtToolTime(ts - start);
-          }
-          renderShellResultExitCode(
-            card,
-            output,
-            msg.isError === true,
-            (msg as { exitCode?: unknown }).exitCode ?? det?.exitCode,
-          );
-          scrollToBottom();
-        }
-      } else {
-        // Without a matching agent tool call (for example an interactive shell
-        // command), the result does not belong to an agentic flow.
-        finishHistoryAgenticBlock(lastTs);
-        const wrapper = addMsg("assistant");
-        renderedCard = buildResultCard(
-          msg.toolName ?? "bash",
-          content,
-          msg.isError === true,
-        );
-        wrapper.appendChild(renderedCard);
-      }
-      if (renderedCard && hasPresentedContent(content)) {
-        historyTrailingOutputs.record({
-          id: tcId ?? `history-tool-output-${++historyToolOutputSequence}`,
-          toolName: msg.toolName ?? renderedCard.dataset.toolName ?? "tool",
-          content,
-          isError: msg.isError === true,
-          card: renderedCard,
-        });
-      }
-    }
-    if (ts > 0) lastTs = ts; // base for the next thinking duration
-  }
-  if (running) {
-    // Intermediate results are not final answers until the live run settles.
-    for (const output of historyTrailingOutputs.settle())
-      trailingToolOutputs.record(output);
-  } else promoteHistoryTrailingOutputs();
-  finishHistoryAgenticBlock(lastTs);
-  runStopEventShown = historyStopShown;
-  // Cards created during history reconstruction were detached when their
-  // initial visibility was decided. Paint only those in an open parent.
-  for (const body of els.thread.querySelectorAll<HTMLElement>(".agentic-thinking-body")) {
-    if (!body.hidden) setThinkingBodyExpanded(body, true);
-  }
-  // The history may have arrived while a startup extension is still waiting
-  // for input: its live dialog goes back to the end of the rebuilt thread.
-  if (pendingDialog && inlineDialog?.el === pendingDialog) {
-    els.thread.appendChild(pendingDialog);
-  }
-  renderingHistory = false;
-  updateThinkingBlocksButton();
-  if (keepScroll) {
-    cancelPendingFollow();
-    autoFollowSuppressedUntil = performance.now() + 800;
-  } else {
-    stickToBottom = true;
-    scrollToBottom(true);
-  }
+  historyRenderer(messages, running, keepScroll);
 }
+
+const historyRenderer = createHistoryRenderer({
+  thread: els.thread,
+  getAgenticThinking: () => agenticThinking,
+  getPendingDialog: () => inlineDialog?.el,
+  hasPendingDialog: (dialog) => inlineDialog?.el === dialog,
+  switchToChat: () => fileTabs?.switchToChat(),
+  setRenderingHistory: (value) => {
+    renderingHistory = value;
+  },
+  clearRenderedState: () => {
+    historyView.renderedState = null;
+  },
+  clearTrailingToolOutputs: () => trailingToolOutputs.clear(),
+  recordTrailingToolOutput: (output) => trailingToolOutputs.record(output),
+  finishRunningAgenticBlocks: () => finishRunningAgenticBlocks(),
+  resetAgenticRun: () => {
+    activeAgenticBlock = null;
+    agenticRunStartedAt = 0;
+  },
+  createAgenticBlock: () => createAgenticBlock(),
+  finishAgenticBlock: (block, durationMs) => finishAgenticBlock(block, durationMs),
+  appendAgentStopEvent: () => appendAgentStopEvent(),
+  promoteToolOutputs: (outputs) => promoteToolOutputs(outputs),
+  toolCardsById,
+  toolStartTimes,
+  clearToolOutputPre: () => toolOutputPre.clear(),
+  clearToolTimers: () => clearToolTimers(),
+  resetAskUserState: () => {
+    askUserInfoByTool.clear();
+    askUserQuestionCounter = 0;
+    currentAskUserToolId = "";
+  },
+  addMsg: (kind, before, timestamp) => addMsg(kind, before, timestamp),
+  renderUserContent: (content, timestamp) => renderUserContent(content, timestamp),
+  buildSessionCard: (customType, text) => buildSessionCard(customType, text),
+  buildThinkingCard: (content, durationMs, insideAgenticBlock) =>
+    buildThinkingCard(content, durationMs, insideAgenticBlock),
+  buildToolCard: (tc, formatArguments, lazyAgenticBody) =>
+    buildToolCard(tc, formatArguments, lazyAgenticBody),
+  splitAskUserCard: (card, id, questions) => splitAskUserCard(card, id, questions),
+  renderWriteLines: (card, lines) => renderWriteLines(card, lines),
+  registerAgenticThought: (card, state) => registerAgenticThought(card, state),
+  registerAgenticTool: (card, name) => registerAgenticTool(card, name),
+  msgEndsWithThinkTool: (msg) => msgEndsWithThinkTool(msg),
+  appendChatImages: (container, images) => {
+    presentedUi.appendChatImages(container, images);
+  },
+  appendSystemBox: (level, text) => appendSystemBox(level, text),
+  forEachToolCard: (toolId, fn) => forEachToolCard(toolId, fn),
+  setToolExecutionStatus: (card, status) => setToolExecutionStatus(card, status),
+  distributeAskUserResult: (toolId, resultText) =>
+    distributeAskUserResult(toolId, resultText),
+  renderToolResultImages: (card, images) => renderToolResultImages(card, images),
+  renderToolResultContent: (card, id, content) =>
+    renderToolResultContent(card, id, content),
+  renderToolDiff: (card, diff) => renderToolDiff(card, diff),
+  renderShellResultExitCode: (card, output, isError, explicitCode) =>
+    renderShellResultExitCode(card, output, isError, explicitCode),
+  buildResultCard: (toolName, content, isError) =>
+    buildResultCard(toolName, content, isError),
+  scrollToBottom: (force) => scrollToBottom(force),
+  setThinkingBodyExpanded: (body, expanded) =>
+    setThinkingBodyExpanded(body, expanded),
+  updateThinkingBlocksButton: () => updateThinkingBlocksButton(),
+  cancelPendingFollow: () => cancelPendingFollow(),
+  suppressAutoFollow: (ms) => {
+    autoFollowSuppressedUntil = performance.now() + ms;
+  },
+  setStickToBottom: (value) => {
+    stickToBottom = value;
+  },
+  setRunStopEventShown: (value) => {
+    runStopEventShown = value;
+  },
+});
 
 // --- "back to bottom" button ------------------------------------------------
 

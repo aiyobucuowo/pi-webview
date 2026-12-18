@@ -26,6 +26,16 @@ export function visibleThinkingContent(content: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+export interface AgenticBlock {
+  wrapper: HTMLElement;
+  root: HTMLElement;
+  body: HTMLElement;
+  spinner: HTMLElement | null;
+  timer: HTMLElement;
+  startedAt: number | null;
+  clock: ReturnType<typeof setInterval> | null;
+}
+
 export interface AgenticCounts {
   thought: number;
   read: number;

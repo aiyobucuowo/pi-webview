@@ -57,7 +57,7 @@ Do not invent scripts that are not in `package.json`.
   `chat-search.ts`, `sidebar-search.ts`, `speech-ui.ts`,
   `settings-dialog.ts`, `preferences-ui.ts`, `session-actions.ts`,
   `session-labels.ts`, `code-view.ts`, `presented-ui.ts`,
-  `compaction-controller.ts`,
+  `compaction-controller.ts`, `history-renderer.ts`, `session-content.ts`,
   `child-session-viewer.ts`,
   `child-session-bar.ts`, `message-timestamps.ts`, `history-window.ts`,
   `file-panel.ts`, `file-tabs.ts`, `templates.ts`,
