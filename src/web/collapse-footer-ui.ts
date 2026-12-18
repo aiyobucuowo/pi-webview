@@ -312,7 +312,10 @@ export function refreshCollapseFooters(): void {
 
 export function discardCollapseFooters(node: Node): void {
   if (!(node instanceof HTMLElement)) return;
-  for (const [root, binding] of collapseFooterBindings) {
+  for (const [root, binding] of [...collapseFooterBindings]) {
+    // Only roots removed together with this node are discarded. Removing a
+    // child inside an expanded block (e.g. a thinking body repaint) must keep
+    // the binding/footer alive.
     if (root !== node && !node.contains(root)) continue;
     if (binding.frame !== null) cancelAnimationFrame(binding.frame);
     binding.resizeObserver.disconnect();

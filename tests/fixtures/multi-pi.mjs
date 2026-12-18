@@ -51,6 +51,8 @@ function respond({ type, id }) {
     const assistant = message("assistant", "");
     emit({ type: "message_start", message: assistant });
     delta(`session ${sessionFile} working`);
+  } else if (type === "say") {
+    delta(" additional");
   } else if (type === "finish") {
     active = false;
     emit({ type: "agent_settled" });

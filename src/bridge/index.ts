@@ -678,6 +678,16 @@ function main(): void {
     for (const viewer of host.viewers) viewer.deliver({ channel: "rpc", payload });
   }
 
+  function broadcastHostRpc(host: SessionHost, payload: RpcEvent): void {
+    const frame: Frame = {
+      channel: "rpc",
+      payload,
+      ...(host.sessionPath ? { sessionPath: host.sessionPath } : {}),
+      ...(host.sessionId ? { sessionId: host.sessionId } : {}),
+    };
+    for (const viewer of channels) viewer.deliver(frame);
+  }
+
   function sendHostIde(host: SessionHost, payload: IdeResponse | IdeEvent): void {
     for (const viewer of host.viewers) viewer.deliver({ channel: "ide", payload });
   }
@@ -799,7 +809,9 @@ function main(): void {
           }
           host.extensionUiState.record(rpcEvent);
           syncHostRuntime(host);
-          sendHostRpc(host, compactHistoryResponse(rpcEvent));
+          const payload = compactHistoryResponse(rpcEvent);
+          if (rpcEvent.type === "response") sendHostRpc(host, payload);
+          else broadcastHostRpc(host, payload);
         },
         onBoot: () => {
           if (host.disposed || proc !== host.pi) return;
@@ -844,7 +856,7 @@ function main(): void {
           if (host.disposed || proc !== host.pi) return;
           if (!line.trim()) return;
           console.error(`[pi:err] ${line}`);
-          if (stderrAllowed()) sendHostRpc(host, { type: "pi_stderr", line });
+          if (stderrAllowed()) broadcastHostRpc(host, { type: "pi_stderr", line });
         },
         onNotify: (n) => {
           if (host.disposed || proc !== host.pi) return;
@@ -853,7 +865,7 @@ function main(): void {
           bridgeLog(
             `bridge notify #${seq} title=${n.title} body=${(n.body ?? "").slice(0, 60)}`,
           );
-          sendHostRpc(host, { type: "pi_notify", title: n.title, body: n.body });
+          broadcastHostRpc(host, { type: "pi_notify", title: n.title, body: n.body });
         },
         log,
       },

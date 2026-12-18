@@ -7,7 +7,7 @@ import { delimiter, join, resolve } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
-import type { RpcEvent } from "../src/ide/protocol.ts";
+import type { Frame, RpcEvent } from "../src/ide/protocol.ts";
 
 test(
   "switching sessions keeps background hosts running and replays live state",
@@ -60,7 +60,12 @@ test(
       const ws = new WebSocket(url);
       sockets.push(ws);
       const events: RpcEvent[] = [];
-      ws.on("message", (bytes) => events.push(JSON.parse(bytes.toString()).payload));
+      const frames: Frame[] = [];
+      ws.on("message", (bytes) => {
+        const frame = JSON.parse(bytes.toString()) as Frame;
+        frames.push(frame);
+        events.push(frame.payload as RpcEvent);
+      });
       await once(ws, "open");
       let seq = 0;
       const rpc = async (payload: Record<string, unknown>) => {
@@ -72,7 +77,7 @@ test(
           await once(ws, "message");
         }
       };
-      return { ws, events, rpc };
+      return { ws, events, frames, rpc };
     }
 
     const a = await connectLocal({ new: "1" });
@@ -174,6 +179,22 @@ test(
       pid: number;
     };
     assert.equal(stateSecond.pid, stateA.pid);
+
+    // While window a views another session, a background host's events still
+    // arrive on the global stream tagged with their owning session.
+    await a.rpc({ type: "switch_session", sessionPath: pathB });
+    await second.rpc({ type: "say" });
+    await delay(50);
+    assert.ok(
+      a.frames.some(
+        (frame) =>
+          frame.channel === "rpc" &&
+          frame.sessionPath === stateA.sessionFile &&
+          JSON.stringify(frame.payload).includes("additional"),
+      ),
+      "background host events must be broadcast with session metadata",
+    );
+    await a.rpc({ type: "switch_session", sessionPath: stateA.sessionFile });
     await second.rpc({ type: "finish" });
     await delay(60);
     assert.ok(a.events.some((e) => e.type === "agent_settled"));

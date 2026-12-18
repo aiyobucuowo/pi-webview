@@ -59,6 +59,7 @@ Do not invent scripts that are not in `package.json`.
   `session-labels.ts`, `code-view.ts`, `presented-ui.ts`,
   `compaction-controller.ts`, `history-renderer.ts`, `session-content.ts`,
   `startup-banner.ts`, `waiting-response.ts`, `thinking-view.ts`, `thinking-state.ts`,
+  `session-view-store.ts`, `live-clock.ts`,
   `child-session-viewer.ts`,
   `child-session-bar.ts`, `message-timestamps.ts`, `history-window.ts`,
   `file-panel.ts`, `file-tabs.ts`, `templates.ts`,
@@ -103,7 +104,11 @@ Do not invent scripts that are not in `package.json`.
   viewers.
   `fork`/`clone` RPCs are intercepted too: `sessions.ts#forkSessionAt` runs pi's
   own `SessionManager` on an isolated snapshot and binds a new host, so the
-  source session keeps running.
+  source session keeps running. Non-response host events are broadcast to all
+  channels tagged with `sessionPath`/`sessionId` (opencode-style global event
+  stream); the client routes background events into `session-view-store.ts`
+  (per-session scroll, notices, notifications) and preserves thinking expansion
+  per session.
 - **Workspaces**: the sidebar shows an `openWorkspaces` whitelist. Opening a
   folder only adds it to the whitelist; per-group `＋` starts a new session in
   that workspace, `✕` closes it. The active workspace is the folder of the

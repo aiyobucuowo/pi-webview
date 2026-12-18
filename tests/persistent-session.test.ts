@@ -120,3 +120,18 @@ test("compaction clock is preserved while compacting", () => {
   session.record({ type: "compaction_end" });
   assert.equal(session.clock().compactionStartedAt, undefined);
 });
+
+test("running tool partial updates are included in the reattach snapshot", () => {
+  const session = new PersistentSession(() => assert.fail());
+  session.record({ type: "agent_start" });
+  session.record({ type: "tool_execution_start", toolCallId: "tool-1" });
+  session.record({
+    type: "tool_execution_update",
+    toolCallId: "tool-1",
+    partialResult: { content: [{ type: "text", text: "partial" }] },
+  });
+  const live = session.snapshot();
+  assert.ok(live.some((event) => event.type === "tool_execution_update"));
+  session.record({ type: "tool_execution_end", toolCallId: "tool-1" });
+  assert.ok(!session.snapshot().some((event) => event.type === "tool_execution_update"));
+});

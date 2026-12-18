@@ -6071,6 +6071,7 @@ var PersistentSession = class {
   stream = [];
   tools = /* @__PURE__ */ new Map();
   toolStarts = /* @__PURE__ */ new Map();
+  toolUpdates = /* @__PURE__ */ new Map();
   queue;
   question;
   questionDeadline = 0;
@@ -6112,6 +6113,7 @@ var PersistentSession = class {
     this.agent = this.compacting = false;
     this.tools.clear();
     this.toolStarts.clear();
+    this.toolUpdates.clear();
     this.stream = [];
     this.question = this.queue = void 0;
     this.clearClock();
@@ -6157,6 +6159,7 @@ var PersistentSession = class {
         this.stream = [];
         this.tools.clear();
         this.toolStarts.clear();
+        this.toolUpdates.clear();
         this.question = void 0;
         this.waitStartedAt = void 0;
         this.agentStartedAt = void 0;
@@ -6224,10 +6227,19 @@ var PersistentSession = class {
           this.toolStarts.set(event.toolCallId, now);
         }
         break;
+      case "tool_execution_update":
+        if (typeof event.toolCallId === "string") {
+          const updates = this.toolUpdates.get(event.toolCallId) ?? [];
+          updates.push(event);
+          if (updates.length > 200) updates.shift();
+          this.toolUpdates.set(event.toolCallId, updates);
+        }
+        break;
       case "tool_execution_end":
         if (typeof event.toolCallId === "string") {
           this.tools.delete(event.toolCallId);
           this.toolStarts.delete(event.toolCallId);
+          this.toolUpdates.delete(event.toolCallId);
         }
         break;
       case "queue_update":
@@ -6247,7 +6259,14 @@ var PersistentSession = class {
     if (this.agent) events.push({ type: "agent_start" });
     if (this.compacting) events.push({ type: "compaction_start" });
     if (this.queue) events.push(this.queue);
-    for (const tool of this.tools.values()) events.push(tool);
+    for (const tool of this.tools.values()) {
+      events.push(tool);
+      if (typeof tool.toolCallId === "string") {
+        for (const update of this.toolUpdates.get(tool.toolCallId) ?? []) {
+          events.push(update);
+        }
+      }
+    }
     for (const event of this.stream) events.push(event);
     if (this.question && Date.now() < this.questionDeadline) events.push(this.question);
     return events;
@@ -8251,6 +8270,15 @@ function main() {
   function sendHostRpc(host, payload) {
     for (const viewer of host.viewers) viewer.deliver({ channel: "rpc", payload });
   }
+  function broadcastHostRpc(host, payload) {
+    const frame = {
+      channel: "rpc",
+      payload,
+      ...host.sessionPath ? { sessionPath: host.sessionPath } : {},
+      ...host.sessionId ? { sessionId: host.sessionId } : {}
+    };
+    for (const viewer of channels) viewer.deliver(frame);
+  }
   function sendHostIde(host, payload) {
     for (const viewer of host.viewers) viewer.deliver({ channel: "ide", payload });
   }
@@ -8350,7 +8378,9 @@ function main() {
           }
           host.extensionUiState.record(rpcEvent);
           syncHostRuntime(host);
-          sendHostRpc(host, compactHistoryResponse(rpcEvent));
+          const payload = compactHistoryResponse(rpcEvent);
+          if (rpcEvent.type === "response") sendHostRpc(host, payload);
+          else broadcastHostRpc(host, payload);
         },
         onBoot: () => {
           if (host.disposed || proc !== host.pi) return;
@@ -8393,7 +8423,7 @@ function main() {
           if (host.disposed || proc !== host.pi) return;
           if (!line.trim()) return;
           console.error(`[pi:err] ${line}`);
-          if (stderrAllowed()) sendHostRpc(host, { type: "pi_stderr", line });
+          if (stderrAllowed()) broadcastHostRpc(host, { type: "pi_stderr", line });
         },
         onNotify: (n) => {
           if (host.disposed || proc !== host.pi) return;
@@ -8402,7 +8432,7 @@ function main() {
           bridgeLog(
             `bridge notify #${seq} title=${n.title} body=${(n.body ?? "").slice(0, 60)}`
           );
-          sendHostRpc(host, { type: "pi_notify", title: n.title, body: n.body });
+          broadcastHostRpc(host, { type: "pi_notify", title: n.title, body: n.body });
         },
         log
       },

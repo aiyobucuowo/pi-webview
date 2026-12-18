@@ -222,7 +222,16 @@ export function createThinkingView(deps: ThinkingViewDeps): ThinkingView {
     ) {
       return false; // collapsed until expanded, or already up to date
     }
-    body.innerHTML = renderMarkdown(text);
+    const footer = body.querySelector<HTMLElement>(":scope > .collapse-footer");
+    if (footer) {
+      // Repainting the markdown must not destroy/recreate the collapse footer
+      // (its height toggling caused scroll/layout jitter while thinking streamed).
+      const template = document.createElement("template");
+      template.innerHTML = renderMarkdown(text);
+      body.replaceChildren(...Array.from(template.content.childNodes), footer);
+    } else {
+      body.innerHTML = renderMarkdown(text);
+    }
     enhanceCodeBlocks(body);
     thinkingBodyPainted.set(body, text);
     return true;

@@ -22,8 +22,19 @@ export type {
 
 // Container of every message exchanged between UI and host.
 export type Frame =
-  | { channel: "rpc"; payload: RpcCommand | RpcEvent }
-  | { channel: "ide"; payload: IdeRequest | IdeResponse | IdeEvent };
+  | {
+      channel: "rpc";
+      payload: RpcCommand | RpcEvent;
+      /** owning session of a broadcast host event (opencode-style global stream) */
+      sessionPath?: string;
+      sessionId?: string;
+    }
+  | {
+      channel: "ide";
+      payload: IdeRequest | IdeResponse | IdeEvent;
+      sessionPath?: string;
+      sessionId?: string;
+    };
 
 // ---------------------------------------------------------------------------
 // pi RPC: commands (UI → host → pi stdin)

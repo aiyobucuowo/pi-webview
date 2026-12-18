@@ -104,6 +104,7 @@ import {
 } from "./session-picker.ts";
 import { sessionLabel } from "./session-labels.ts";
 import { performanceTimeForEpoch } from "./live-clock.ts";
+import { SessionViewStore } from "./session-view-store.ts";
 import { openFolderBrowser } from "./folder-browser.ts";
 import { renderSessionSidebar } from "./session-sidebar.ts";
 import { attachPreferencesListeners } from "./preferences-ui.ts";
@@ -1240,9 +1241,87 @@ function ideRequest(req: IdeRequest, timeoutMs = 8_000): Promise<IdeResponse | n
 
 type RpcCommandLike = { type: string } & Record<string, unknown>;
 
+function frameMatchesActiveSession(frame: Frame, payload: RpcEvent): boolean {
+  if (payload.type === "response") return true;
+  if (!frame.sessionPath && !frame.sessionId) return true;
+  if (
+    frame.sessionPath &&
+    currentSessionPath &&
+    samePath(frame.sessionPath, currentSessionPath)
+  )
+    return true;
+  if (frame.sessionId && currentSessionId && frame.sessionId === currentSessionId)
+    return true;
+  return !currentSessionPath && !currentSessionId;
+}
+
+function noteBackgroundRpcEvent(frame: Frame, payload: RpcEvent): void {
+  const key = frame.sessionPath ?? (frame.sessionId ? `id:${frame.sessionId}` : "");
+  if (!key) return;
+  if (payload.type === "pi_notify") {
+    const body = cleanConsoleText(String(payload.body ?? ""));
+    if (body) handlePiNotify(String(payload.title ?? ""), body);
+    return;
+  }
+  if (payload.type === "pi_stderr") {
+    const line = cleanConsoleText(String(payload.line ?? ""));
+    if (!line) return;
+    const level = /^error|^fatal|^✗|error:/i.test(line)
+      ? "error"
+      : /^warning|^warn|⚠/i.test(line)
+        ? "warn"
+        : "info";
+    sessionViews.addNotice(key, { level, text: line });
+    return;
+  }
+  if (payload.type === "extension_error") {
+    const path = String(payload.extensionPath ?? "");
+    const err = payload.error as { message?: unknown } | undefined;
+    const msg = String(err?.message ?? payload.error ?? "Extension error");
+    sessionViews.addNotice(key, {
+      level: "error",
+      text: path ? `${path}: ${msg}` : msg,
+    });
+    return;
+  }
+  if (payload.type === "model_fallback") {
+    const to = payload.to as { provider?: unknown; id?: unknown } | undefined;
+    const model =
+      typeof to?.provider === "string" && typeof to?.id === "string"
+        ? `${to.provider}/${to.id}`
+        : "";
+    sessionViews.addNotice(key, {
+      level: "warn",
+      text: model ? tpl(t("modelFallback"), { model }) : t("modelFallbackDefault"),
+    });
+    return;
+  }
+  if (payload.type === "auto_retry_start") {
+    const attempt = Number(payload.attempt ?? 0);
+    const max = Number(payload.maxAttempts ?? 0);
+    const delay = Number(payload.delayMs ?? 0) / 1000;
+    const err = String(payload.errorMessage ?? "Unknown error");
+    sessionViews.addNotice(key, {
+      level: "warn",
+      text: `Retrying (${attempt}/${max}) in ${delay.toFixed(1)}s — ${err}`,
+    });
+    return;
+  }
+  if (payload.type === "auto_retry_end" && payload.success !== true) {
+    sessionViews.addNotice(key, {
+      level: "error",
+      text: String(payload.finalError ?? "Retry exhausted — giving up"),
+    });
+  }
+}
+
 function handleFrame(frame: Frame): void {
   if (frame.channel === "rpc") {
     const payload = frame.payload as RpcEvent;
+    if (payload.type !== "response" && !frameMatchesActiveSession(frame, payload)) {
+      noteBackgroundRpcEvent(frame, payload);
+      return;
+    }
     // Any RPC response proves pi's input reader is active; extension dialogs
     // from this point onward can be answered normally, even during history.
     if (payload.type === "response" && !piRestarting) rpcInputReady = true;
@@ -2332,11 +2411,53 @@ function applyAgenticThinkingPreference(enabled: boolean): void {
 
 let sessions: SessionInfo[] = [];
 let currentSessionPath: string | null = null;
+let currentSessionId: string | null = null;
+const sessionViews = new SessionViewStore();
+
+function sessionViewKey(
+  path: string | null | undefined = currentSessionPath,
+  id: string | null | undefined = currentSessionId,
+): string {
+  return path ?? (id ? `id:${id}` : "");
+}
+
+function rememberCurrentSessionView(): void {
+  const key = sessionViewKey();
+  if (!key) return;
+  sessionViews.rememberScroll(key, els.messages.scrollTop, stickToBottom);
+}
+
+function restoreCurrentSessionView(): void {
+  const key = sessionViewKey();
+  const saved = key ? sessionViews.scroll(key) : undefined;
+  if (!saved) return;
+  if (saved.follow) {
+    stickToBottom = true;
+    scrollToBottom(true);
+    return;
+  }
+  cancelPendingFollow();
+  els.messages.scrollTop = saved.scrollTop;
+  const dist = Math.max(
+    0,
+    els.messages.scrollHeight - els.messages.scrollTop - els.messages.clientHeight,
+  );
+  els.scrollBottom.hidden = dist < SCROLL_BTN_MARGIN;
+}
+
+function flushCurrentSessionNotices(): void {
+  const key = sessionViewKey();
+  if (!key) return;
+  for (const notice of sessionViews.takeNotices(key)) {
+    addSystemBox(notice.level, notice.text);
+  }
+}
 let switchingSession = false;
 
 /** Lock the complete UI before starting any session-changing operation. */
 function beginSessionTransition(maxWaitMs = LOADING_MAX_MS): boolean {
   if (switchingSession) return false;
+  rememberCurrentSessionView();
   switchingSession = true;
   els.sessionMenu.hidden = true;
   beginSessionLoading(maxWaitMs, true);
@@ -3131,6 +3252,7 @@ function applySessionState(value: unknown): void {
     autoCompactionEnabled?: boolean;
   };
   sessionMetadataReady = true;
+  if (typeof data.sessionId === "string") currentSessionId = data.sessionId;
   if (data.sessionFile) {
     currentSessionPath = data.sessionFile;
     persistSessionPath();
@@ -3315,6 +3437,8 @@ async function refreshSessionsOnce(
   if (startupRpcBlocked) return false;
   const historyLoaded = await loadHistory();
   if (!isCurrentSession(epoch)) return false;
+  restoreCurrentSessionView();
+  flushCurrentSessionNotices();
   scheduleChildSessionsRefresh(100, true);
   updateSteerPlaceholder();
   if (showResumeNotice && historyLoaded && sessionHasMessages && !working) {
@@ -3784,6 +3908,7 @@ async function resumeSessionInWorkspace(path: string, folder: string): Promise<v
     workspacePath = workspace;
     workspaceLabel = workspace.split(/[\\/]/).pop() ?? "";
     currentSessionPath = path;
+    currentSessionId = null;
     sessionHasMessages = false;
     if (data?.reattached === true) restoringRemote = true;
     if (!optimistic) {
@@ -3960,6 +4085,7 @@ async function performSwitchSession(path: string): Promise<boolean> {
     }
     steeringUi?.clear();
     currentSessionPath = path;
+    currentSessionId = null;
     persistSessionPath();
     // A live background host returns reattached: replay its in-progress
     // stream via get_messages().live instead of the on-disk snapshot.
@@ -4230,8 +4356,22 @@ function cancelPendingFollow(): void {
   }
 }
 
+function updateScrollBottomButton(): void {
+  const dist = Math.max(
+    0,
+    els.messages.scrollHeight - els.messages.scrollTop - els.messages.clientHeight,
+  );
+  els.scrollBottom.hidden =
+    followScrollPending || forceScrollPending || dist < SCROLL_BTN_MARGIN;
+}
+
 function scrollToBottom(force = false): void {
-  if (!force && (!stickToBottom || performance.now() < autoFollowSuppressedUntil)) return;
+  if (!force && (!stickToBottom || performance.now() < autoFollowSuppressedUntil)) {
+    // Content can grow while the user is reading above the bottom; keep the
+    // "back to bottom" affordance in sync even without a scroll event.
+    if (!stickToBottom) updateScrollBottomButton();
+    return;
+  }
   forceScrollPending ||= force;
   // Preserve the follow decision made before the DOM grew. A layout-triggered
   // scroll event can observe the new distance before this frame runs; it must
@@ -7648,8 +7788,7 @@ els.messages.addEventListener(
     if (!followScrollPending && !forceScrollPending) {
       stickToBottom = dist <= SCROLL_RESUME_MARGIN;
     }
-    els.scrollBottom.hidden =
-      followScrollPending || forceScrollPending || dist < SCROLL_BTN_MARGIN;
+    updateScrollBottomButton();
   },
   { passive: true },
 );
@@ -9567,6 +9706,7 @@ sessionActions = createSessionActions({
   resetForNewSessionView: () => {
     historyView.stashCurrentThread();
     currentSessionPath = null;
+    currentSessionId = null;
     refreshSessionNotificationOverride();
     steeringUi?.clear();
     historyView.renderedState = null;

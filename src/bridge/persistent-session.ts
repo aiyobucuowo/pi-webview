@@ -14,6 +14,7 @@ export class PersistentSession {
   private stream: RpcEvent[] = [];
   private readonly tools = new Map<string, RpcEvent>();
   private readonly toolStarts = new Map<string, number>();
+  private readonly toolUpdates = new Map<string, RpcEvent[]>();
   private queue?: RpcEvent;
   private question?: RpcEvent;
   private questionDeadline = 0;
@@ -61,6 +62,7 @@ export class PersistentSession {
     this.agent = this.compacting = false;
     this.tools.clear();
     this.toolStarts.clear();
+    this.toolUpdates.clear();
     this.stream = [];
     this.question = this.queue = undefined;
     this.clearClock();
@@ -113,6 +115,7 @@ export class PersistentSession {
         this.stream = [];
         this.tools.clear();
         this.toolStarts.clear();
+        this.toolUpdates.clear();
         this.question = undefined;
         this.waitStartedAt = undefined;
         this.agentStartedAt = undefined;
@@ -189,10 +192,19 @@ export class PersistentSession {
           this.toolStarts.set(event.toolCallId, now);
         }
         break;
+      case "tool_execution_update":
+        if (typeof event.toolCallId === "string") {
+          const updates = this.toolUpdates.get(event.toolCallId) ?? [];
+          updates.push(event);
+          if (updates.length > 200) updates.shift();
+          this.toolUpdates.set(event.toolCallId, updates);
+        }
+        break;
       case "tool_execution_end":
         if (typeof event.toolCallId === "string") {
           this.tools.delete(event.toolCallId);
           this.toolStarts.delete(event.toolCallId);
+          this.toolUpdates.delete(event.toolCallId);
         }
         break;
       case "queue_update":
@@ -217,7 +229,14 @@ export class PersistentSession {
     if (this.agent) events.push({ type: "agent_start" });
     if (this.compacting) events.push({ type: "compaction_start" });
     if (this.queue) events.push(this.queue);
-    for (const tool of this.tools.values()) events.push(tool);
+    for (const tool of this.tools.values()) {
+      events.push(tool);
+      if (typeof tool.toolCallId === "string") {
+        for (const update of this.toolUpdates.get(tool.toolCallId) ?? []) {
+          events.push(update);
+        }
+      }
+    }
     for (const event of this.stream) events.push(event);
     if (this.question && Date.now() < this.questionDeadline) events.push(this.question);
     return events;
