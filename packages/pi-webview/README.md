@@ -40,9 +40,11 @@ session uses the workspace stored in its header. One bridge runs per user.
   windows keeps each session's pi process running; the sidebar shows live
   running/compacting indicators and switching back replays the in-progress
   stream from memory, with thinking/waiting/tool/agentic/compaction timers
-  continuing from their real start times; scroll position, thinking expansion
-  and background notifications/notices are per-session, and running sessions
-  broadcast live events globally with session metadata. Fork/clone create an
+  continuing from their real start times; each session keeps its own rendered
+  DOM, scroll position, thinking expansion and background notice buffer, so
+  switching back is instant (only buffered events are replayed, no history
+  rebuild/flash). Running sessions broadcast live events globally with session
+  metadata. Fork/clone create an
   independent host from an isolated snapshot without aborting the source session.
 - Windowed large-session history with direct SDK disk reads and "load earlier".
 - **Find in chat** (Ctrl+F): literal search with highlight/navigation, plus

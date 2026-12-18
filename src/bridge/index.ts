@@ -689,11 +689,13 @@ function main(): void {
   }
 
   function broadcastHostRpc(host: SessionHost, payload: RpcEvent): void {
+    const clock = host.live.clock();
     const frame: Frame = {
       channel: "rpc",
       payload,
       ...(host.sessionPath ? { sessionPath: host.sessionPath } : {}),
       ...(host.sessionId ? { sessionId: host.sessionId } : {}),
+      ...(Object.keys(clock).length > 0 ? { liveClock: clock } : {}),
     };
     for (const viewer of channels) viewer.deliver(frame);
   }

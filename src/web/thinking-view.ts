@@ -73,6 +73,7 @@ export interface ThinkingView {
   markAborted(): void;
   promoteWaiting(parts: WaitingCardParts): void;
   clearForBoundary(): void;
+  dispose(): void;
 }
 
 export function createThinkingView(deps: ThinkingViewDeps): ThinkingView {
@@ -610,6 +611,16 @@ export function createThinkingView(deps: ThinkingViewDeps): ThinkingView {
       thinkingContentRendered = value;
     },
     setSnapshotThinkingClock,
+    dispose: () => {
+      if (thinkingTimer !== null) {
+        clearInterval(thinkingTimer);
+        thinkingTimer = null;
+      }
+      if (thinkingRenderFrame !== null) {
+        cancelAnimationFrame(thinkingRenderFrame);
+        thinkingRenderFrame = null;
+      }
+    },
     finalizeThinking,
     markAborted,
     promoteWaiting,

@@ -28,12 +28,15 @@ export type Frame =
       /** owning session of a broadcast host event (opencode-style global stream) */
       sessionPath?: string;
       sessionId?: string;
+      /** live absolute clock snapshot at the moment of the event */
+      liveClock?: SessionLiveClock;
     }
   | {
       channel: "ide";
       payload: IdeRequest | IdeResponse | IdeEvent;
       sessionPath?: string;
       sessionId?: string;
+      liveClock?: SessionLiveClock;
     };
 
 // ---------------------------------------------------------------------------

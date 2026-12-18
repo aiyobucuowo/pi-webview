@@ -30,6 +30,7 @@ export interface CompactionController {
   showCompactionBlock(startedAt?: number): void;
   finishCompaction(error: boolean, errMsg?: string): void;
   startCompactionFromUi(): Promise<void>;
+  dispose(): void;
 }
 
 export function createCompactionController(
@@ -135,5 +136,11 @@ export function createCompactionController(
     showCompactionBlock,
     finishCompaction,
     startCompactionFromUi,
+    dispose: () => {
+      if (compactClock) {
+        clearInterval(compactClock);
+        compactClock = null;
+      }
+    },
   };
 }

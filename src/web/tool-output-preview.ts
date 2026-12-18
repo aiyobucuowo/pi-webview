@@ -40,6 +40,7 @@ function schedulePreviewUpdate(binding: PreviewBinding): void {
   binding.frame = requestAnimationFrame(() => {
     binding.frame = null;
     if (!binding.box.isConnected) {
+      if (binding.box.closest('[data-view-cached="true"]')) return;
       resizeObserver?.unobserve(binding.text);
       observedText.delete(binding.text);
     } else updatePreview(binding);

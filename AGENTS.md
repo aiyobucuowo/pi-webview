@@ -107,8 +107,10 @@ Do not invent scripts that are not in `package.json`.
   source session keeps running. Non-response host events are broadcast to all
   channels tagged with `sessionPath`/`sessionId` (opencode-style global event
   stream); the client routes background events into `session-view-store.ts`
-  (per-session scroll, notices, notifications) and preserves thinking expansion
-  per session.
+  (per-session scroll, notices, notifications, buffered RPC events) and keeps a
+  per-session rendered DOM + renderer/controller runtime in main.ts. Switching
+  to a cached session replays only buffered events into the preserved DOM
+  (no history rebuild, no flash, timers/scroll/expanded cards intact).
 - **Workspaces**: the sidebar shows an `openWorkspaces` whitelist in stable
   configured order. Opening a folder only appends to the whitelist; per-group
   `＋` starts a new session in that workspace, `✕` closes it. Workspace groups

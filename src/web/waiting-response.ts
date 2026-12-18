@@ -40,6 +40,8 @@ export interface WaitingResponseController {
   hasCard(): boolean;
   takeForPromotion(): WaitingCardParts | null;
   refreshTimerForBody(body: HTMLElement): void;
+  suspend(): void;
+  resume(): void;
 }
 
 export function createWaitingResponse(
@@ -53,6 +55,8 @@ export function createWaitingResponse(
   let waitingStartedAt = 0;
   let waitingClock: ReturnType<typeof setInterval> | null = null;
   let waitingTimeout: ReturnType<typeof setTimeout> | null = null;
+  let suspended = false;
+  let suspendedArmed = false;
 
   function showWaitingBlock(): void {
     if (waitingCardEl) return;
@@ -105,16 +109,10 @@ export function createWaitingResponse(
     deps.scrollToBottom();
   }
 
-  function arm(reset = true, startedAt = performance.now()): void {
-    // agent_start begins the user-visible wait. The first turn_start must not
-    // restart that clock: otherwise provider setup latency is added to the
-    // configured delay and Waiting can be replaced before the browser paints it.
-    if (!reset && (waitingTimeout || waitingCardEl)) return;
-    if (waitingTimeout) {
-      clearTimeout(waitingTimeout);
-      waitingTimeout = null;
-    }
-    waitingStartedAt = startedAt;
+  function scheduleWaitingTimeout(): void {
+    if (waitingTimeout || waitingCardEl) return;
+    const startedAt = waitingStartedAt;
+    suspendedArmed = false;
     waitingTimeout = setTimeout(
       () => {
         waitingTimeout = null;
@@ -126,7 +124,25 @@ export function createWaitingResponse(
     );
   }
 
+  function arm(reset = true, startedAt = performance.now()): void {
+    // agent_start begins the user-visible wait. The first turn_start must not
+    // restart that clock: otherwise provider setup latency is added to the
+    // configured delay and Waiting can be replaced before the browser paints it.
+    if (!reset && (waitingTimeout || waitingCardEl || suspendedArmed)) return;
+    if (waitingTimeout) {
+      clearTimeout(waitingTimeout);
+      waitingTimeout = null;
+    }
+    waitingStartedAt = startedAt;
+    if (suspended) {
+      suspendedArmed = true;
+      return;
+    }
+    scheduleWaitingTimeout();
+  }
+
   function disarm(preserveEmptyAgentic = false): void {
+    suspendedArmed = false;
     if (waitingTimeout) {
       clearTimeout(waitingTimeout);
       waitingTimeout = null;
@@ -154,6 +170,7 @@ export function createWaitingResponse(
       clearInterval(waitingClock);
       waitingClock = null;
     }
+    suspendedArmed = false;
     if (waitingTimeout) {
       clearTimeout(waitingTimeout);
       waitingTimeout = null;
@@ -184,8 +201,43 @@ export function createWaitingResponse(
     }
   }
 
+  function suspend(): void {
+    suspended = true;
+    if (waitingTimeout) {
+      clearTimeout(waitingTimeout);
+      waitingTimeout = null;
+      suspendedArmed = true;
+    }
+    if (waitingClock !== null) {
+      clearInterval(waitingClock);
+      waitingClock = null;
+    }
+  }
+
+  function resume(): void {
+    suspended = false;
+    if (waitingCardEl && waitingClock === null) {
+      const update = (): void => {
+        if (!waitingTimerEl) return;
+        if (waitingTimerEl.closest<HTMLElement>(".agentic-thinking-body")?.hidden) return;
+        const elapsed = Math.max(
+          1,
+          Math.floor((performance.now() - waitingStartedAt) / 1000),
+        );
+        waitingTimerEl.textContent = `${elapsed}s`;
+      };
+      update();
+      waitingClock = setInterval(update, 1000);
+    }
+    if (suspendedArmed || (waitingStartedAt > 0 && !waitingCardEl)) {
+      scheduleWaitingTimeout();
+    }
+  }
+
   return {
     arm,
+    suspend,
+    resume,
     disarm,
     hasCard: () => waitingCardEl !== null,
     takeForPromotion,

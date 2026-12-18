@@ -154,6 +154,9 @@ function syncCollapseFooterHeader(binding: CollapseFooterBinding): string {
 function updateCollapseFooter(binding: CollapseFooterBinding): void {
   binding.frame = null;
   if (!binding.root.isConnected) {
+    // A detached but cached session view keeps its binding/footer; the normal
+    // removal path discards it via chatBlockObserver.
+    if (binding.root.closest('[data-view-cached="true"]')) return;
     binding.resizeObserver.disconnect();
     binding.mutationObserver.disconnect();
     collapseFooterBindings.delete(binding.root);
@@ -314,6 +317,7 @@ export function refreshCollapseFooters(): void {
 
 export function discardCollapseFooters(node: Node): void {
   if (!(node instanceof HTMLElement)) return;
+  if (node.dataset.viewCached === "true") return;
   for (const [root, binding] of [...collapseFooterBindings]) {
     // Only roots removed together with this node are discarded. Removing a
     // child inside an expanded block (e.g. a thinking body repaint) must keep
@@ -335,11 +339,13 @@ export const chatBlockObserver = new MutationObserver((records) => {
   for (const record of records) {
     for (const node of record.addedNodes) {
       if (node.nodeType !== Node.ELEMENT_NODE) continue;
+      if (node instanceof HTMLElement && node.dataset.viewCached === "true") continue;
       elementAdded = true;
       enhanceCollapseFooters(node);
       if (node instanceof HTMLElement) deps?.observeToolOutputPreviews(node);
     }
     for (const node of record.removedNodes) {
+      if (node instanceof HTMLElement && node.dataset.viewCached === "true") continue;
       discardCollapseFooters(node);
       if (node instanceof HTMLElement) deps?.discardToolOutputPreviews(node);
     }

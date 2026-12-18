@@ -8280,11 +8280,13 @@ function main() {
     for (const viewer of host.viewers) viewer.deliver({ channel: "rpc", payload });
   }
   function broadcastHostRpc(host, payload) {
+    const clock = host.live.clock();
     const frame = {
       channel: "rpc",
       payload,
       ...host.sessionPath ? { sessionPath: host.sessionPath } : {},
-      ...host.sessionId ? { sessionId: host.sessionId } : {}
+      ...host.sessionId ? { sessionId: host.sessionId } : {},
+      ...Object.keys(clock).length > 0 ? { liveClock: clock } : {}
     };
     for (const viewer of channels) viewer.deliver(frame);
   }

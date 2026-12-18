@@ -219,15 +219,25 @@ import {
   createPresentedUi,
   type PendingToolOutput,
 } from "./presented-ui.ts";
-import { createCompactionController } from "./compaction-controller.ts";
+import {
+  createCompactionController,
+  type CompactionController,
+} from "./compaction-controller.ts";
 import { createHistoryRenderer } from "./history-renderer.ts";
 import { createStartupBanner } from "./startup-banner.ts";
-import { createWaitingResponse } from "./waiting-response.ts";
-import { createThinkingView } from "./thinking-view.ts";
+import {
+  createWaitingResponse,
+  type WaitingResponseController,
+} from "./waiting-response.ts";
+import {
+  createThinkingView,
+  type ThinkingView,
+} from "./thinking-view.ts";
 import { contentToText } from "./session-content.ts";
 import {
   collapseFooterBindings,
   configureCollapseFooterUi,
+  discardCollapseFooters,
   refreshCollapseFooters,
   observeChatBlocks,
   scheduleCollapseFooterUpdate,
@@ -1165,6 +1175,7 @@ function setupTransport(tr: Transport): void {
       })();
     } else if (s.state === "closed") {
       invalidateSessionRecovery();
+      clearInactiveSessionViews();
       if (persistentSession) {
         closeInlineDialog();
         disarmWaitingResponse();
@@ -1266,9 +1277,19 @@ function frameMatchesActiveSession(frame: Frame, payload: RpcEvent): boolean {
   return !currentSessionPath && !currentSessionId;
 }
 
+function isBufferableSessionEvent(payload: RpcEvent): boolean {
+  return (
+    /^(agent_|turn_|message_|tool_execution_|compaction_)/.test(payload.type) ||
+    payload.type === "queue_update"
+  );
+}
+
 function noteBackgroundRpcEvent(frame: Frame, payload: RpcEvent): void {
   const key = frame.sessionPath ?? (frame.sessionId ? `id:${frame.sessionId}` : "");
   if (!key) return;
+  if (isBufferableSessionEvent(payload)) {
+    sessionViews.addEvent(key, payload, frame.liveClock);
+  }
   if (payload.type === "pi_notify") {
     const body = cleanConsoleText(String(payload.body ?? ""));
     if (body) handlePiNotify(String(payload.title ?? ""), body);
@@ -1922,14 +1943,12 @@ async function switchToEmptyWorkspace(folder: string): Promise<void> {
     const data = res.data as { workspace?: string; sessionPath?: string } | undefined;
     workspacePath = data?.workspace ?? folder;
     workspaceLabel = workspacePath.split(/[\\/]/).pop() ?? "";
+    stashCurrentSessionView();
+    resetActiveSessionRuntime();
     currentSessionPath = data?.sessionPath ?? null;
+    currentSessionId = null;
     steeringUi?.clear();
     refreshSessionNotificationOverride();
-    historyView.renderedState = null;
-    els.thread.textContent = "";
-    historyView.renderedWindowKey = null;
-    historyView.window = null;
-    historyView.updateLoadOlderButton();
     sessionHasMessages = false;
     historyLoaded = await refreshSessions();
   } finally {
@@ -2581,56 +2600,6 @@ function currentSession(): SessionInfo | undefined {
 // new session = no message saved yet
 function isNewSession(s?: SessionInfo): boolean {
   return !s || !s.messageCount || s.messageCount === 0;
-}
-
-function formatSessionEventTime(timestamp: number): string {
-  return new Intl.DateTimeFormat(currentLocale === "it" ? "it-IT" : "en-US", {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    timeZoneName: "short",
-  }).format(new Date(timestamp));
-}
-
-// Human-readable on-disk size for the resume recap ("824 KB", "12.3 MB")
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const units = ["KB", "MB", "GB", "TB"];
-  let value = bytes;
-  let i = -1;
-  do {
-    value /= 1024;
-    i++;
-  } while (value >= 1024 && i < units.length - 1);
-  const n = value >= 100 ? String(Math.round(value)) : value.toFixed(1);
-  return `${n} ${units[i]}`;
-}
-
-// Pure UI status: it is appended after history on every real resume and is
-// never written to the append-only session file.
-function addSessionResumedStatus(info: SessionInfo): void {
-  const timestamp = info.lastEventAt ?? info.lastActivity ?? info.mtime;
-  if (!timestamp || !Number.isFinite(timestamp)) return;
-  const date = formatSessionEventTime(timestamp);
-  const size =
-    typeof info.sizeBytes === "number" && info.sizeBytes > 0
-      ? formatBytes(info.sizeBytes)
-      : "";
-  let base: string;
-  if (typeof info.compactionCount !== "number") base = "sessionResumed";
-  else if (info.compactionCount === 1) base = "sessionResumedCompactionsOne";
-  else base = "sessionResumedCompactionsMany";
-  const key = size ? `${base}Size` : base;
-  addStatusLine(
-    tpl(t(key), {
-      date,
-      size,
-      count: String(info.compactionCount ?? 0),
-    }),
-  );
 }
 
 function populateSessionMenu(): void {
@@ -3340,6 +3309,7 @@ function applySessionState(value: unknown): void {
   if (typeof data.sessionId === "string") currentSessionId = data.sessionId;
   if (data.sessionFile) {
     currentSessionPath = data.sessionFile;
+    if (!activeViewPath) activeViewPath = currentSessionPath;
     persistSessionPath();
     refreshSessionNotificationOverride();
   }
@@ -3437,10 +3407,10 @@ async function recoverSessionData(isCurrent: () => boolean): Promise<boolean> {
   return ready;
 }
 
-function refreshSessions(showResumeNotice = false): Promise<boolean> {
+function refreshSessions(_showResumeNotice = false): Promise<boolean> {
   const epoch = sessionEpoch;
   if (sessionRefresh?.epoch === epoch) return sessionRefresh.promise;
-  const promise = refreshSessionsOnce(showResumeNotice, epoch)
+  const promise = refreshSessionsOnce(epoch)
     .catch(() => false)
     .finally(() => {
       if (sessionRefresh?.promise === promise) sessionRefresh = null;
@@ -3450,10 +3420,7 @@ function refreshSessions(showResumeNotice = false): Promise<boolean> {
   return promise;
 }
 
-async function refreshSessionsOnce(
-  showResumeNotice: boolean,
-  epoch: number,
-): Promise<boolean> {
+async function refreshSessionsOnce(epoch: number): Promise<boolean> {
   // get_state can fail at startup (pi not ready yet in the webview):
   // keep probing for the complete history timeout and never send history
   // commands until one response proves that the RPC input reader is active.
@@ -3526,17 +3493,6 @@ async function refreshSessionsOnce(
   flushCurrentSessionNotices();
   scheduleChildSessionsRefresh(100, true);
   updateSteerPlaceholder();
-  if (showResumeNotice && historyLoaded && sessionHasMessages && !working) {
-    let info = currentSession();
-    if (!info && currentSessionPath) {
-      const infoRes = await ideRequest({
-        type: "getSessionInfo",
-        path: currentSessionPath,
-      });
-      if (infoRes?.ok) info = infoRes.data as SessionInfo;
-    }
-    if (info) addSessionResumedStatus(info);
-  }
   void fetchSlashCommands(); // extension commands for the palette (plan 0003)
   void refreshUserMessageIndex();
   return historyLoaded;
@@ -3649,6 +3605,22 @@ async function loadOlderHistory(): Promise<void> {
 async function loadHistory(): Promise<boolean> {
   const epoch = sessionEpoch;
   if (startupRpcBlocked) return false;
+  if (
+    currentSessionPath &&
+    restoredCachedViewPath &&
+    samePath(currentSessionPath, restoredCachedViewPath)
+  ) {
+    restoredCachedViewPath = null;
+    loadingHistoryLoaded = true;
+    historyLoadFailed = false;
+    loadingHadInteractiveRequest = false;
+    interactiveHistoryRetryAvailable = false;
+    void fetchSessionStats();
+    void fetchBalance();
+    void fetchCompactionSettings();
+    if (sessionLoading) endSessionLoading();
+    return true;
+  }
   // a session switch/restart: drop the previous view's live streaming state
   // (its background host keeps running independently in the bridge).
   disarmWaitingResponse();
@@ -3808,6 +3780,10 @@ async function loadHistory(): Promise<boolean> {
   if (sessionLoading) armLoadingQuiet();
   // Only show the new-session banner if the history was actually loaded.
   if (loaded) void maybeShowStartupBanner();
+  if (loaded && currentSessionPath) {
+    activeViewPath = currentSessionPath;
+    sessionViews.clearEvents(currentSessionPath);
+  }
   return loaded;
 }
 
@@ -3943,68 +3919,35 @@ async function reloadBrowserSession(path: string): Promise<void> {
 async function resumeSessionInWorkspace(path: string, folder: string): Promise<void> {
   if (persistentSession) return reloadBrowserSession(path);
   if (!beginSessionTransition()) return;
-  const previousPath = currentSessionPath;
-  const previousWorkspace = workspacePath;
-  const previousLabel = workspaceLabel;
-  let optimistic = false;
   let historyLoaded = false;
-  const revertOptimistic = (): void => {
-    if (!optimistic) return;
-    currentSessionPath = previousPath;
-    workspacePath = previousWorkspace;
-    workspaceLabel = previousLabel;
-    updateDocumentTitle();
-    populateSessionMenu();
-  };
   try {
-    // optimistic paint from DOM cache / prefetched window before the pi restart
-    const prefetched = historyPrefetch?.take(path) ?? null;
-    let restored = false;
-    if (historyView.threadDomCache.has(path)) restored = historyView.tryRestoreThreadFromCache(path);
-    let early: HistoryWindowState | null = restored ? historyView.window : null;
-    if (!restored) {
-      early = prefetched ?? (await fetchHistoryWindow(path));
-      if (early) {
-        historyView.window = early;
-        if (historyView.renderedWindowKey !== historyWindowKey(early)) historyView.renderWindowHistory(early);
-      }
-    }
-    if (restored || early) {
-      currentSessionPath = path;
-      workspacePath = folder;
-      workspaceLabel = folder.split(/[\\/]/).pop() ?? "";
-      optimistic = true;
-      updateDocumentTitle();
-      populateSessionMenu();
-      if (sessionLoading) endSessionLoading();
-    }
     const res = await ideRequest({
       type: "setWorkspace",
       path: folder,
       action: "resume",
       sessionPath: path,
     });
-    if (!res?.ok) {
-      revertOptimistic();
-      return;
-    }
+    if (!res?.ok) return;
     const data = res.data as { workspace?: string; reattached?: boolean } | undefined;
     const workspace = data?.workspace ?? folder;
+    const cached = sessionViewCache.has(path);
+    const stashed = stashCurrentSessionView();
+    if (!stashed) clearActiveThreadDom();
+    steeringUi?.clear();
     workspacePath = workspace;
     workspaceLabel = workspace.split(/[\\/]/).pop() ?? "";
     currentSessionPath = path;
     currentSessionId = null;
-    sessionHasMessages = false;
-    if (data?.reattached === true) restoringRemote = true;
-    if (!optimistic) {
-      historyView.renderedWindowKey = null;
-      historyView.window = null;
-      historyView.updateLoadOlderButton();
+    if (cached) {
+      restoreCachedSessionView(path);
+    } else {
+      resetActiveSessionRuntime();
     }
-    await refreshSessions(true);
+    if (!cached && data?.reattached === true) restoringRemote = true;
+    refreshSessionNotificationOverride();
+    await refreshSessions(false);
     historyLoaded = true;
   } catch {
-    revertOptimistic();
     // The bridge could not switch/restart: the finally block unlocks the UI.
   } finally {
     finishSessionTransition(historyLoaded);
@@ -4099,14 +4042,6 @@ function reportSessionSwitchFailure(reason: unknown): void {
 }
 
 async function performSwitchSession(path: string): Promise<boolean> {
-  const previousPath = currentSessionPath;
-  let optimistic = false;
-  const revertOptimistic = (): void => {
-    if (!optimistic) return;
-    currentSessionPath = previousPath;
-    updateDocumentTitle();
-    populateSessionMenu();
-  };
   try {
     let info = sessions.find((session) => session.path === path);
     if (!info) {
@@ -4114,41 +4049,6 @@ async function performSwitchSession(path: string): Promise<boolean> {
       if (infoRes?.ok) info = infoRes.data as SessionInfo;
     }
     const savedModel = info?.model;
-
-    // instant switch: cached DOM (0ms) or prefetched/disk window, before RPC
-    const prefetched = historyPrefetch?.take(path) ?? null;
-    let restoredFromCache = false;
-    if (historyView.threadDomCache.has(path)) {
-      restoredFromCache = historyView.tryRestoreThreadFromCache(path);
-    }
-    let early: HistoryWindowState | null = restoredFromCache ? historyView.window : null;
-    if (!restoredFromCache) {
-      early = prefetched ?? (await fetchHistoryWindow(path));
-      if (early) {
-        historyView.window = early;
-        if (historyView.renderedWindowKey !== historyWindowKey(early)) historyView.renderWindowHistory(early);
-      }
-    }
-    if (restoredFromCache || early) {
-      currentSessionPath = path;
-      optimistic = true;
-      updateDocumentTitle();
-      populateSessionMenu();
-      if (sessionLoading) endSessionLoading();
-    }
-    if (restoredFromCache) {
-      // validate the cached DOM against the current file signature
-      const fresh = prefetched ?? (await fetchHistoryWindow(path));
-      if (fresh && historyView.window && fresh.signature !== historyView.window.signature) {
-        historyView.window = fresh;
-        historyView.renderWindowHistory(fresh);
-      } else if (fresh) {
-        historyView.window = fresh;
-        if (historyView.renderedState && historyView.renderedState.key === historyView.renderedWindowKey) {
-          historyView.renderedState.win = fresh;
-        }
-      }
-    }
 
     const res = await rpcRequest(
       { type: "switch_session", sessionPath: path },
@@ -4158,25 +4058,31 @@ async function performSwitchSession(path: string): Promise<boolean> {
     const outcome = sessionSwitchOutcome(res);
     if (outcome === "cancelled") {
       addSystemBox("warn", t("sessionSwitchCancelled"));
-      revertOptimistic();
-      void refreshSessions(true);
+      void refreshSessions(false);
       return false;
     }
     if (outcome === "failed") {
       reportSessionSwitchFailure(res.error);
-      revertOptimistic();
-      void refreshSessions(true);
+      void refreshSessions(false);
       return false;
     }
+    const cached = sessionViewCache.has(path);
+    const stashed = stashCurrentSessionView();
+    if (!stashed) clearActiveThreadDom();
     steeringUi?.clear();
     currentSessionPath = path;
     currentSessionId = null;
+    if (cached) {
+      restoreCachedSessionView(path);
+    } else {
+      resetActiveSessionRuntime();
+    }
     persistSessionPath();
     // A live background host returns reattached: replay its in-progress
     // stream via get_messages().live instead of the on-disk snapshot.
-    if (res.reattached === true) restoringRemote = true;
+    if (!cached && res.reattached === true) restoringRemote = true;
     // Refresh get_state after the switch. pi already restored the saved model.
-    if (!(await refreshSessions(true))) {
+    if (!(await refreshSessions(false))) {
       restoringRemote = false;
       return false;
     }
@@ -4187,8 +4093,7 @@ async function performSwitchSession(path: string): Promise<boolean> {
     return true;
   } catch (error) {
     reportSessionSwitchFailure(error);
-    revertOptimistic();
-    void refreshSessions(true);
+    void refreshSessions(false);
     return false;
   }
 }
@@ -4275,7 +4180,7 @@ function switchSession(path: string): void {
 
 // --- message rendering -----------------------------------------------------
 
-const stream = emptyStream();
+let stream = emptyStream();
 // Absolute clock of the live snapshot currently being replayed (only during
 // the synchronous replay loop in loadHistory).
 let snapshotClock: SessionLiveClock | null = null;
@@ -4494,7 +4399,7 @@ const AGENTIC_LABELS: Record<AgenticMetric, string> = {
 };
 let activeAgenticBlock: AgenticBlock | null = null;
 let agenticRunStartedAt = 0;
-const runningAgenticBlocks = new Set<AgenticBlock>();
+let runningAgenticBlocks = new Set<AgenticBlock>();
 
 const AGENTIC_DATA_SUFFIX: Record<AgenticMetric, string> = {
   thought: "Thought",
@@ -4920,37 +4825,41 @@ function scheduleMarkdownRender(): void {
 // card/timer/markdown state lives in thinking-view.ts; wrappers keep the
 // message-streaming and agentic hooks readable.
 
-const thinkingView = createThinkingView({
-  thread: els.thread,
-  thinkingBlocksButton: els.thinkingBlocks,
-  getAgenticThinking: () => agenticThinking,
-  getThinkingSlot: () => thinkingSlot,
-  getChatKey: () => currentSessionPath ?? `new:${workspacePath ?? ""}`,
-  ensureLiveAgenticBlock: () => ensureLiveAgenticBlock(),
-  registerAgenticThought: (card, state) => registerAgenticThought(card, state),
-  unregisterAgenticItem: (card) => unregisterAgenticItem(card),
-  setAgenticItemState: (card, state) => setAgenticItemState(card, state),
-  applyToolChain: () => applyToolChain(),
-  hydrateToolBody: (details) => hydrateToolBody(details),
-  setToolTimersForBody: (body, expanded) => {
-    for (const [card, state] of toolTimers) {
-      if (!body.contains(card)) continue;
-      if (expanded) resumeToolTimer(card, state);
-      else pauseToolTimer(state);
-    }
-  },
-  syncCollapseFooterForBody: (body, expanded) => {
-    const collapsible = body.parentElement;
-    const footerBinding = collapsible ? collapseFooterBindings.get(collapsible) : undefined;
-    if (footerBinding) {
-      if (!expanded) footerBinding.footer.hidden = true;
-      scheduleCollapseFooterUpdate(footerBinding);
-    }
-  },
-  refreshWaitingTimerForBody: (body) => waitingResponse.refreshTimerForBody(body),
-  cancelAutoFollow: () => cancelPendingFollow(),
-  scrollToBottom: () => scrollToBottom(),
-});
+function createSessionThinkingView(): ThinkingView {
+  return createThinkingView({
+    thread: els.thread,
+    thinkingBlocksButton: els.thinkingBlocks,
+    getAgenticThinking: () => agenticThinking,
+    getThinkingSlot: () => thinkingSlot,
+    getChatKey: () => currentSessionPath ?? `new:${workspacePath ?? ""}`,
+    ensureLiveAgenticBlock: () => ensureLiveAgenticBlock(),
+    registerAgenticThought: (card, state) => registerAgenticThought(card, state),
+    unregisterAgenticItem: (card) => unregisterAgenticItem(card),
+    setAgenticItemState: (card, state) => setAgenticItemState(card, state),
+    applyToolChain: () => applyToolChain(),
+    hydrateToolBody: (details) => hydrateToolBody(details),
+    setToolTimersForBody: (body, expanded) => {
+      for (const [card, state] of toolTimers) {
+        if (!body.contains(card)) continue;
+        if (expanded) resumeToolTimer(card, state);
+        else pauseToolTimer(state);
+      }
+    },
+    syncCollapseFooterForBody: (body, expanded) => {
+      const collapsible = body.parentElement;
+      const footerBinding = collapsible ? collapseFooterBindings.get(collapsible) : undefined;
+      if (footerBinding) {
+        if (!expanded) footerBinding.footer.hidden = true;
+        scheduleCollapseFooterUpdate(footerBinding);
+      }
+    },
+    refreshWaitingTimerForBody: (body) => waitingResponse.refreshTimerForBody(body),
+    cancelAutoFollow: () => cancelPendingFollow(),
+    scrollToBottom: () => scrollToBottom(),
+  });
+}
+
+let thinkingView = createSessionThinkingView();
 
 function updateThinkingBlocksButton(): void {
   thinkingView.updateBlocksButton();
@@ -4980,18 +4889,22 @@ function markWaitingOnlyAgenticBlock(block: AgenticBlock): void {
   }
 }
 
-const waitingResponse = createWaitingResponse({
-  isWorking: () => working,
-  getAgenticThinking: () => agenticThinking,
-  getThinkingSlot: () => thinkingSlot,
-  ensureAssistantBubble: () => openAssistantBubble(),
-  ensureLiveAgenticBlock: () => ensureLiveAgenticBlock(),
-  markWaitingOnlyAgentic: (block) => markWaitingOnlyAgenticBlock(block),
-  wireThinkingHead: (head, body) => thinkingView.wireThinkingHead(head, body),
-  applyToolChain: () => applyToolChain(),
-  scrollToBottom: () => scrollToBottom(),
-  removeEmptyActiveAgenticBlock: () => removeEmptyActiveAgenticBlock(),
-});
+function createSessionWaitingResponse(): WaitingResponseController {
+  return createWaitingResponse({
+    isWorking: () => working,
+    getAgenticThinking: () => agenticThinking,
+    getThinkingSlot: () => thinkingSlot,
+    ensureAssistantBubble: () => openAssistantBubble(),
+    ensureLiveAgenticBlock: () => ensureLiveAgenticBlock(),
+    markWaitingOnlyAgentic: (block) => markWaitingOnlyAgenticBlock(block),
+    wireThinkingHead: (head, body) => thinkingView.wireThinkingHead(head, body),
+    applyToolChain: () => applyToolChain(),
+    scrollToBottom: () => scrollToBottom(),
+    removeEmptyActiveAgenticBlock: () => removeEmptyActiveAgenticBlock(),
+  });
+}
+
+let waitingResponse = createSessionWaitingResponse();
 
 let initialAgentWaitStartedAt = 0;
 
@@ -5958,11 +5871,11 @@ function buildResultCard(
 // the card created during streaming also shows the tool RESULT
 // (tool_execution_start/update/end), like in the history.
 
-const toolCardsById = new Map<string, HTMLElement>();
+let toolCardsById = new Map<string, HTMLElement>();
 
 // --- tool execution timers ---------------------------------------------------
 
-const toolTimers = new Map<HTMLElement, ToolTimerState>();
+let toolTimers = new Map<HTMLElement, ToolTimerState>();
 
 
 type ToolTimerState = {
@@ -6034,9 +5947,9 @@ function interruptStreamingTools(): void {
     setToolExecutionStatus(card, "error", "interrupted");
   }
 }
-const toolOutputPre = new Map<string, HTMLPreElement>();
+let toolOutputPre = new Map<string, HTMLPreElement>();
 
-const trailingToolOutputs = new TrailingToolOutputResolver<PendingToolOutput>();
+let trailingToolOutputs = new TrailingToolOutputResolver<PendingToolOutput>();
 let runStopEventShown = false;
 
 function markToolOutputPromoted(output: PendingToolOutput): void {
@@ -6080,7 +5993,7 @@ function promoteToolOutputs(outputs: PendingToolOutput[]): void {
 }
 
 // start timestamps of the tools in the history (assistant → toolResult)
-const toolStartTimes = new Map<string, number>();
+let toolStartTimes = new Map<string, number>();
 
 // --- ask_user: ONE CARD PER QUESTION -----------------------------------------
 // pi calls ask_user ONCE with N questions in the payload; the webview splits
@@ -6090,7 +6003,7 @@ interface AskUserInfo {
   cards: HTMLElement[];
   questions: string[];
 }
-const askUserInfoByTool = new Map<string, AskUserInfo>();
+let askUserInfoByTool = new Map<string, AskUserInfo>();
 let askUserQuestionCounter = 0; // current question (1-based) of the tool in progress
 let currentAskUserToolId = "";
 
@@ -7716,6 +7629,319 @@ function resetRemotePresentation(): void {
   resetLivePresentation(true);
 }
 
+// --- per-session DOM view cache (tab-like switching) ------------------------
+// Keep each session's rendered thread + renderer state alive while inactive.
+// Background events are buffered from the global bridge event stream and
+// replayed into the cached DOM on return, so switching does not rebuild the
+// history or reset timers/scroll/expanded cards.
+
+interface SessionViewRuntime {
+  stream: ReturnType<typeof emptyStream>;
+  currentMsg: HTMLElement | null;
+  thinkingSlot: HTMLElement | null;
+  currentText: HTMLElement | null;
+  assistantStreamPrepared: boolean;
+  markdownAccum: string;
+  markdownRenderTimer: ReturnType<typeof setTimeout> | null;
+  toolsEl: HTMLElement | null;
+  toolsPre: HTMLPreElement | null;
+  toolsText: string;
+  pendingAssistantTimestamp: number;
+  toolCardsById: Map<string, HTMLElement>;
+  toolTimers: Map<HTMLElement, ToolTimerState>;
+  toolOutputPre: Map<string, HTMLPreElement>;
+  trailingToolOutputs: TrailingToolOutputResolver<PendingToolOutput>;
+  runStopEventShown: boolean;
+  toolStartTimes: Map<string, number>;
+  askUserInfoByTool: Map<string, AskUserInfo>;
+  askUserQuestionCounter: number;
+  currentAskUserToolId: string;
+  activeAgenticBlock: AgenticBlock | null;
+  agenticRunStartedAt: number;
+  runningAgenticBlocks: Set<AgenticBlock>;
+  working: boolean;
+  agentRunActive: boolean;
+  initialAgentWaitStartedAt: number;
+  thinkingView: ThinkingView;
+  waitingResponse: WaitingResponseController;
+  compaction: CompactionController;
+  historyWindow: typeof historyView.window;
+  historyRenderedKey: string | null;
+  historyRenderedState: typeof historyView.renderedState;
+  sessionHasMessages: boolean;
+}
+
+interface CachedSessionView {
+  runtime: SessionViewRuntime;
+  nodes: Node[];
+  scrollTop: number;
+  follow: boolean;
+}
+
+const sessionViewCache = new Map<string, CachedSessionView>();
+const SESSION_VIEW_CACHE_LIMIT = 8;
+let activeViewPath: string | null = null;
+let restoredCachedViewPath: string | null = null;
+
+function markCachedNodes(nodes: Node[], cached: boolean): void {
+  for (const node of nodes) {
+    if (!(node instanceof HTMLElement)) continue;
+    if (cached) node.dataset.viewCached = "true";
+    else delete node.dataset.viewCached;
+  }
+}
+
+function pauseToolTimersForCache(timers: Map<HTMLElement, ToolTimerState>): void {
+  for (const state of timers.values()) pauseToolTimer(state);
+}
+
+function disposeCachedSessionView(entry: CachedSessionView): void {
+  entry.runtime.waitingResponse.suspend();
+  pauseToolTimersForCache(entry.runtime.toolTimers);
+  entry.runtime.thinkingView.dispose();
+  entry.runtime.compaction.dispose();
+  for (const block of entry.runtime.runningAgenticBlocks) {
+    if (block.clock) clearInterval(block.clock);
+    block.clock = null;
+  }
+  markCachedNodes(entry.nodes, false);
+  for (const node of entry.nodes) {
+    if (!(node instanceof HTMLElement)) continue;
+    discardCollapseFooters(node);
+    discardToolOutputPreviews(node);
+  }
+}
+
+function captureSessionRuntime(): SessionViewRuntime {
+  return {
+    stream,
+    currentMsg,
+    thinkingSlot,
+    currentText,
+    assistantStreamPrepared,
+    markdownAccum,
+    markdownRenderTimer,
+    toolsEl,
+    toolsPre,
+    toolsText,
+    pendingAssistantTimestamp,
+    toolCardsById,
+    toolTimers,
+    toolOutputPre,
+    trailingToolOutputs,
+    runStopEventShown,
+    toolStartTimes,
+    askUserInfoByTool,
+    askUserQuestionCounter,
+    currentAskUserToolId,
+    activeAgenticBlock,
+    agenticRunStartedAt,
+    runningAgenticBlocks,
+    working,
+    agentRunActive,
+    initialAgentWaitStartedAt,
+    thinkingView,
+    waitingResponse,
+    compaction,
+    historyWindow: historyView.window,
+    historyRenderedKey: historyView.renderedWindowKey,
+    historyRenderedState: historyView.renderedState,
+    sessionHasMessages,
+  };
+}
+
+function applyCachedRuntimeState(runtime: SessionViewRuntime): void {
+  stream = runtime.stream;
+  currentMsg = runtime.currentMsg;
+  thinkingSlot = runtime.thinkingSlot;
+  currentText = runtime.currentText;
+  assistantStreamPrepared = runtime.assistantStreamPrepared;
+  markdownAccum = runtime.markdownAccum;
+  markdownRenderTimer = runtime.markdownRenderTimer;
+  toolsEl = runtime.toolsEl;
+  toolsPre = runtime.toolsPre;
+  toolsText = runtime.toolsText;
+  pendingAssistantTimestamp = runtime.pendingAssistantTimestamp;
+  toolCardsById = runtime.toolCardsById;
+  toolTimers = runtime.toolTimers;
+  toolOutputPre = runtime.toolOutputPre;
+  trailingToolOutputs = runtime.trailingToolOutputs;
+  runStopEventShown = runtime.runStopEventShown;
+  toolStartTimes = runtime.toolStartTimes;
+  askUserInfoByTool = runtime.askUserInfoByTool;
+  askUserQuestionCounter = runtime.askUserQuestionCounter;
+  currentAskUserToolId = runtime.currentAskUserToolId;
+  activeAgenticBlock = runtime.activeAgenticBlock;
+  agenticRunStartedAt = runtime.agenticRunStartedAt;
+  runningAgenticBlocks = runtime.runningAgenticBlocks;
+  working = runtime.working;
+  agentRunActive = runtime.agentRunActive;
+  initialAgentWaitStartedAt = runtime.initialAgentWaitStartedAt;
+  thinkingView = runtime.thinkingView;
+  waitingResponse = runtime.waitingResponse;
+  compaction = runtime.compaction;
+  historyView.window = runtime.historyWindow;
+  historyView.renderedWindowKey = runtime.historyRenderedKey;
+  historyView.renderedState = runtime.historyRenderedState;
+  sessionHasMessages = runtime.sessionHasMessages;
+}
+
+function stashCurrentSessionView(): boolean {
+  const path = currentSessionPath;
+  if (!path || !activeViewPath || !samePath(activeViewPath, path)) return false;
+  const runtime = captureSessionRuntime();
+  if (markdownRenderTimer !== null) {
+    clearTimeout(markdownRenderTimer);
+    markdownRenderTimer = null;
+    runtime.markdownRenderTimer = null;
+  }
+  pauseToolTimersForCache(toolTimers);
+  waitingResponse.suspend();
+  const nodes = Array.from(els.thread.childNodes);
+  markCachedNodes(nodes, true);
+  for (const node of nodes) node.remove();
+  const scrollTop = els.messages.scrollTop;
+  const follow = stickToBottom;
+  sessionViews.rememberScroll(path, scrollTop, follow);
+  sessionViewCache.delete(path);
+  sessionViewCache.set(path, { runtime, nodes, scrollTop, follow });
+  while (sessionViewCache.size > SESSION_VIEW_CACHE_LIMIT) {
+    const oldest = sessionViewCache.keys().next().value;
+    if (oldest === undefined) break;
+    const entry = sessionViewCache.get(oldest);
+    sessionViewCache.delete(oldest);
+    sessionViews.clearEvents(oldest);
+    if (entry) disposeCachedSessionView(entry);
+  }
+  activeViewPath = null;
+  return true;
+}
+
+function clearActiveThreadDom(): void {
+  for (const node of Array.from(els.thread.childNodes)) {
+    if (node instanceof HTMLElement) {
+      discardCollapseFooters(node);
+      discardToolOutputPreviews(node);
+    }
+    node.remove();
+  }
+}
+
+function resetActiveSessionRuntime(): void {
+  if (markdownRenderTimer !== null) {
+    clearTimeout(markdownRenderTimer);
+    markdownRenderTimer = null;
+  }
+  clearActiveThreadDom();
+  stream = emptyStream();
+  currentMsg = null;
+  thinkingSlot = null;
+  currentText = null;
+  assistantStreamPrepared = false;
+  markdownAccum = "";
+  toolsEl = null;
+  toolsPre = null;
+  toolsText = "";
+  pendingAssistantTimestamp = 0;
+  toolCardsById = new Map();
+  toolTimers = new Map();
+  toolOutputPre = new Map();
+  trailingToolOutputs = new TrailingToolOutputResolver<PendingToolOutput>();
+  runStopEventShown = false;
+  toolStartTimes = new Map();
+  askUserInfoByTool = new Map();
+  askUserQuestionCounter = 0;
+  currentAskUserToolId = "";
+  activeAgenticBlock = null;
+  agenticRunStartedAt = 0;
+  runningAgenticBlocks = new Set();
+  working = false;
+  agentRunActive = false;
+  initialAgentWaitStartedAt = 0;
+  thinkingView = createSessionThinkingView();
+  waitingResponse = createSessionWaitingResponse();
+  compaction = createSessionCompaction();
+  historyView.window = null;
+  historyView.renderedWindowKey = null;
+  historyView.renderedState = null;
+  historyView.threadDomCache.clear();
+  historyView.updateLoadOlderButton();
+  sessionHasMessages = false;
+  snapshotClock = null;
+  snapshotStreamStartedAt = null;
+  restoredCachedViewPath = null;
+  activeViewPath = null;
+  cancelPendingFollow();
+  stickToBottom = true;
+}
+
+function restoreCachedSessionView(path: string): boolean {
+  const entry = sessionViewCache.get(path);
+  if (!entry) return false;
+  sessionViewCache.delete(path);
+  applyCachedRuntimeState(entry.runtime);
+  markCachedNodes(entry.nodes, false);
+  const fragment = document.createDocumentFragment();
+  for (const node of entry.nodes) fragment.appendChild(node);
+  els.thread.appendChild(fragment);
+  activeViewPath = path;
+  restoredCachedViewPath = path;
+  cancelPendingFollow();
+  stickToBottom = false;
+  for (const [card, state] of toolTimers) resumeToolTimer(card, state);
+  const buffered = sessionViews.takeEvents(path);
+  try {
+    for (const item of buffered) {
+      snapshotClock = item.clock ?? null;
+      snapshotStreamStartedAt = null;
+      renderRpcEvent(item.payload);
+    }
+  } catch (error) {
+    console.error(`[pi-webview] cached view replay failed: ${String(error)}`);
+  } finally {
+    snapshotClock = null;
+    snapshotStreamStartedAt = null;
+  }
+  waitingResponse.resume();
+  if (currentText && markdownAccum) {
+    currentText.innerHTML = renderMarkdown(markdownAccum);
+  }
+  const maxScroll = Math.max(0, els.messages.scrollHeight - els.messages.clientHeight);
+  if (entry.follow) {
+    stickToBottom = true;
+    els.messages.scrollTop = maxScroll;
+  } else {
+    stickToBottom = false;
+    els.messages.scrollTop = Math.min(entry.scrollTop, maxScroll);
+  }
+  updateScrollBottomButton();
+  updateSendButton();
+  updateSteerPlaceholder();
+  updateThinkingStopBtn(working && !compaction.isCompacting());
+  updateThinkingBlocksButton();
+  return true;
+}
+
+function clearInactiveSessionViews(): void {
+  for (const [path, entry] of [...sessionViewCache]) {
+    sessionViewCache.delete(path);
+    disposeCachedSessionView(entry);
+    sessionViews.clearEvents(path);
+  }
+}
+
+function discardCachedSession(path: string): void {
+  const entry = sessionViewCache.get(path);
+  if (entry) {
+    sessionViewCache.delete(path);
+    disposeCachedSessionView(entry);
+  }
+  sessionViews.delete(path);
+  if (activeViewPath && samePath(activeViewPath, path)) {
+    resetActiveSessionRuntime();
+  }
+}
+
 // faithful history: text, thinking and CARDS of the used tools (like the live view)
 function renderHistory(
   messages: unknown[],
@@ -7922,20 +8148,24 @@ els.statsCtx.addEventListener("click", () => {
 // spinner + running seconds. At the end the block stays with "Compacted"
 // and the elapsed seconds (same pattern as the sent-loader).
 
-const compaction = createCompactionController({
-  ctxGauge: els.ctxGauge,
-  isWorking: () => working,
-  breakInternalActivityChain: () => breakInternalActivityChain(),
-  setComposerActivity: (event) => setComposerActivity(event),
-  updateSendButton: () => updateSendButton(),
-  updateSteerPlaceholder: () => updateSteerPlaceholder(),
-  updateThinkingStopBtn: (visible) => updateThinkingStopBtn(visible),
-  addStatusMessage: () => addMsg("status"),
-  scrollToBottom: (force) => scrollToBottom(force),
-  fetchSessionStats: () => fetchSessionStats(),
-  dequeueSteering: () => dequeueSteering(),
-  rpcRequest: (command, id, timeoutMs) => rpcRequest(command, id, timeoutMs),
-});
+function createSessionCompaction(): CompactionController {
+  return createCompactionController({
+    ctxGauge: els.ctxGauge,
+    isWorking: () => working,
+    breakInternalActivityChain: () => breakInternalActivityChain(),
+    setComposerActivity: (event) => setComposerActivity(event),
+    updateSendButton: () => updateSendButton(),
+    updateSteerPlaceholder: () => updateSteerPlaceholder(),
+    updateThinkingStopBtn: (visible) => updateThinkingStopBtn(visible),
+    addStatusMessage: () => addMsg("status"),
+    scrollToBottom: (force) => scrollToBottom(force),
+    fetchSessionStats: () => fetchSessionStats(),
+    dequeueSteering: () => dequeueSteering(),
+    rpcRequest: (command, id, timeoutMs) => rpcRequest(command, id, timeoutMs),
+  });
+}
+
+let compaction = createSessionCompaction();
 
 function showCompactionBlock(startedAt?: number): void {
   compaction.showCompactionBlock(startedAt);
@@ -8920,17 +9150,14 @@ async function runSessionMutation(
     const forkText = options.prefillText
       ? (res.data as { text?: unknown } | undefined)?.text
       : undefined;
-    historyView.stashCurrentThread();
+    stashCurrentSessionView();
+    resetActiveSessionRuntime();
     currentSessionPath = null;
+    currentSessionId = null;
     refreshSessionNotificationOverride();
     steeringUi?.clear();
-    historyView.renderedState = null;
-    els.thread.textContent = "";
-    historyView.renderedWindowKey = null;
-    historyView.window = null;
     historyView.updateLoadOlderButton();
-    sessionHasMessages = false;
-    historyLoaded = await refreshSessions(true);
+    historyLoaded = await refreshSessions(false);
     if (typeof forkText === "string" && forkText.trim()) {
       // like pi's TUI: the forked prompt is restored into the composer
       els.input.value = forkText;
@@ -9784,25 +10011,18 @@ sessionActions = createSessionActions({
   refreshSessions: () => refreshSessions(),
   pollSessionTitle: () => pollSessionTitle(),
   prepareDeleteCurrentView: (path) => {
-    historyView.threadDomCache.delete(path);
-    historyView.renderedState = null;
-    els.thread.textContent = "";
-    historyView.renderedWindowKey = null;
-    historyView.window = null;
+    discardCachedSession(path);
+    sessionViews.delete(path);
     historyView.updateLoadOlderButton();
   },
   resetForNewSessionView: () => {
-    historyView.stashCurrentThread();
+    stashCurrentSessionView();
+    resetActiveSessionRuntime();
     currentSessionPath = null;
     currentSessionId = null;
     refreshSessionNotificationOverride();
     steeringUi?.clear();
-    historyView.renderedState = null;
-    els.thread.textContent = "";
-    historyView.renderedWindowKey = null;
-    historyView.window = null;
     historyView.updateLoadOlderButton();
-    sessionHasMessages = false;
   },
   refreshSessionAfterDelete: () => {
     refreshSessionNotificationOverride();

@@ -121,3 +121,15 @@ test("disarm preserves the empty agentic shell when requested", async (context) 
   value.controller.disarm(false);
   assert.equal(value.removedEmpty, 1);
 });
+
+test("suspend postpones the waiting watchdog until the session view resumes", async (context) => {
+  const value = setup(context);
+  value.controller.arm(true, performance.now() - 5000);
+  value.controller.suspend();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(value.controller.hasCard(), false);
+  value.controller.resume();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(value.controller.hasCard(), true);
+  value.controller.disarm();
+});
