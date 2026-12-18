@@ -23,6 +23,9 @@ This fork is standalone-browser only:
 - Package manager for development: **pnpm** (pnpm-workspace.yaml settings).
   There is no preinstall guard: `pi install` / npm installs of this git repo
   must be able to run `npm install` in the cloned repository.
+- All npm packages are build/dev-only and live in `devDependencies`; the
+  tracked `packages/pi-webview/dist` bundles all runtime code, so
+  `npm install --omit=dev` (as used by `pi install git:...`) installs nothing.
 
 ```bash
 pnpm dev             # bridge (--debug) + vite HMR + browser

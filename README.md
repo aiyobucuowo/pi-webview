@@ -46,7 +46,7 @@ Requires Node.js >= 22.6 and `pi` on your `PATH`.
 node packages/pi-webview/dist/piw.js
 node packages/pi-webview/dist/piw.js --no-open --port 8900
 
-# development / rebuild:
+# development / rebuild (all dependencies are devDependencies; runtime dist is self-contained):
 pnpm install
 pnpm build
 pnpm package:pi          # assembles packages/pi-webview (piw, piw-public, bridge, web UI)
