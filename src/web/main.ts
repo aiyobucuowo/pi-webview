@@ -56,11 +56,8 @@ import {
   historyToolResultContent,
   hasPresentedContent,
   imageContentBlocks,
-  imageDataUrl,
-  imageDownloadName,
   toolExecutionEndContent,
   type DisplayMessageContent,
-  type PresentedContentItem,
 } from "../ide/content-blocks.ts";
 import {
   createWsTransport,
@@ -204,7 +201,6 @@ import {
 } from "../adapters/browser/runtime.ts";
 import "katex/dist/katex.min.css";
 import { renderMarkdown } from "./markdown.ts";
-import { highlightCode } from "./highlight.ts";
 import { copyWithSelection, installChatLinks } from "./chat-links.ts";
 import {
   DEFAULT_LINK_TOOLTIP_MAX_CHARS,
@@ -215,6 +211,15 @@ import { ChatSearch } from "./chat-search.ts";
 import { SessionRecovery } from "./session-recovery.ts";
 import { recoverableStatuses } from "../ide/extension-ui-state.ts";
 import { renderAnsiToHtml, statusTooltipText } from "./ansi.ts";
+import {
+  addCopyButton,
+  enhanceCodeBlocks,
+  makeCopyButton,
+} from "./code-view.ts";
+import {
+  createPresentedUi,
+  type PendingToolOutput,
+} from "./presented-ui.ts";
 import {
   collapseFooterBindings,
   configureCollapseFooterUi,
@@ -294,7 +299,6 @@ import {
   discardToolOutputPreviews,
   observeToolOutputPreviews,
   refreshToolOutputPreviews,
-  wrapToolOutputPreview,
 } from "./tool-output-preview.ts";
 import {
   editArgumentPairs,
@@ -5531,82 +5535,6 @@ function moveAskUserOutsideAgentic(card: HTMLElement): void {
   }
 }
 
-// --- copy (single component, same style everywhere) ---------------------------
-
-type CopyTextSource = string | (() => string);
-
-function makeCopyButton(text: CopyTextSource): HTMLButtonElement {
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = "copy-btn";
-  btn.innerHTML = copyIcon();
-  btn.title = t("copy");
-  btn.addEventListener("click", async (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    try {
-      await navigator.clipboard.writeText(typeof text === "function" ? text() : text);
-      btn.innerHTML = checkIcon();
-      btn.title = t("copied");
-      setTimeout(() => {
-        btn.innerHTML = copyIcon();
-        btn.title = t("copy");
-      }, 1500);
-    } catch {
-      // clipboard unavailable (e.g. webview without permissions)
-    }
-  });
-  return btn;
-}
-
-function addCopyButton(container: HTMLElement, text: CopyTextSource): HTMLButtonElement {
-  const btn = makeCopyButton(text);
-  container.appendChild(btn);
-  return btn;
-}
-
-// transforms the marked <pre> into the unique code-block pattern (header + copy)
-function buildCodeGutter(lineCount: number): HTMLElement {
-  const gutter = document.createElement("pre");
-  gutter.className = "code-gutter";
-  gutter.setAttribute("aria-hidden", "true");
-  const numbers: string[] = [];
-  for (let index = 1; index <= lineCount; index += 1) numbers.push(String(index));
-  gutter.textContent = numbers.join("\n");
-  return gutter;
-}
-
-function enhanceCodeBlocks(container: HTMLElement): void {
-  for (const pre of Array.from(container.querySelectorAll("pre"))) {
-    if (pre.closest(".code-block")) continue;
-    const code = pre.querySelector("code");
-    const lang =
-      code?.className.match(/language-([\w+#.-]+)/)?.[1] ?? code?.dataset.lang ?? "code";
-    const copyText = pre.textContent ?? "";
-    const wrapper = document.createElement("div");
-    wrapper.className = "code-block md-code";
-    const header = document.createElement("div");
-    header.className = "code-header";
-    const label = document.createElement("span");
-    label.className = "code-label";
-    label.textContent = lang;
-    header.append(label);
-    addCopyButton(header, copyText);
-    const body = document.createElement("div");
-    body.className = "code-body";
-    const rawLines = copyText.split("\n");
-    if (rawLines.length > 1 && rawLines[rawLines.length - 1] === "") rawLines.pop();
-    if (rawLines.length >= 1) body.appendChild(buildCodeGutter(rawLines.length));
-    if (code) {
-      const highlighted = highlightCode(copyText, lang);
-      if (highlighted !== null) code.innerHTML = highlighted;
-    }
-    pre.parentElement?.insertBefore(wrapper, pre);
-    body.appendChild(pre);
-    wrapper.append(header, body);
-  }
-}
-
 // --- message finalization ---------------------------------------------------
 
 function renderToolOpenButton(el: HTMLElement, filePath?: string): void {
@@ -5731,7 +5659,7 @@ function finalizeMessage(msg: FinalizedMessage): void {
   if (msg.images.length > 0) {
     breakAgenticChain();
     if (!currentMsg) openAssistantBubble();
-    if (currentMsg) appendChatImages(currentMsg, msg.images);
+    if (currentMsg) presentedUi.appendChatImages(currentMsg, msg.images);
   }
   // assistant wrapper without content (e.g. empty stream): remove it,
   // otherwise it creates ghost gaps between the tool blocks in the history
@@ -6172,7 +6100,7 @@ function buildResultCard(
   header.append(label);
   addCopyButton(header, content.text);
   body.append(header, pre);
-  appendChatImages(body, content.images, "tool-result-images");
+  presentedUi.appendChatImages(body, content.images, "tool-result-images");
   d.append(s, body);
   setToolExecutionStatus(d, isError ? "error" : "success");
   renderShellResultExitCode(d, content.text, isError);
@@ -6261,14 +6189,6 @@ function interruptStreamingTools(): void {
 }
 const toolOutputPre = new Map<string, HTMLPreElement>();
 
-interface PendingToolOutput {
-  id: string;
-  toolName: string;
-  content: DisplayMessageContent;
-  isError: boolean;
-  card: HTMLElement;
-}
-
 const trailingToolOutputs = new TrailingToolOutputResolver<PendingToolOutput>();
 let runStopEventShown = false;
 
@@ -6307,7 +6227,7 @@ function promoteToolOutputs(outputs: PendingToolOutput[]): void {
   wrapper.classList.add("presented-tool-response");
   for (const output of outputs) {
     markToolOutputPromoted(output);
-    wrapper.appendChild(buildPresentedToolOutput(output));
+    wrapper.appendChild(presentedUi.buildPresentedToolOutput(output));
   }
   scrollToBottom(true);
 }
@@ -6495,7 +6415,7 @@ function renderToolResultImages(card: HTMLElement, images: ImageContent[]): void
   const output = card.querySelector<HTMLElement>(":scope > .tool-output");
   output?.querySelector(":scope > .tool-result-images")?.remove();
   if (!output || images.length === 0) return;
-  appendChatImages(output, images, "tool-result-images");
+  presentedUi.appendChatImages(output, images, "tool-result-images");
 }
 
 function renderToolResultContent(
@@ -7240,6 +7160,11 @@ function addSystemBox(level: "error" | "warn" | "info", text: string): void {
   }
   appendSystemBox(level, clean);
 }
+
+const presentedUi = createPresentedUi({
+  ideRequest: (req) => ideRequest(req),
+  addSystemBox: (level, text) => addSystemBox(level, text),
+});
 
 // OSC 777 notify events received by the webview (debug: double-check)
 let webviewNotifyCount = 0;
@@ -8213,7 +8138,7 @@ function renderHistory(
             enhanceCodeBlocks(md);
             wrapper.appendChild(md);
           }
-          appendChatImages(wrapper, images);
+          presentedUi.appendChatImages(wrapper, images);
         }
 
         for (const group of toolGroups) {
@@ -8252,7 +8177,7 @@ function renderHistory(
           enhanceCodeBlocks(md);
           wrapper.appendChild(md);
         }
-        appendChatImages(wrapper, images);
+        presentedUi.appendChatImages(wrapper, images);
         for (const card of toolCards) wrapper.appendChild(card);
       }
       // failed turn (provider error): the session entry keeps the error —
@@ -9238,197 +9163,6 @@ async function restartSessionForTrust(data: TrustResult | null): Promise<void> {
 
 // --- confirmation modal (same behavior in browser and VS Code webview) -------
 
-// Shared image renderer for user, assistant and tool-result content. Image
-// bytes stay in data URLs and are never folded into visible/copyable text.
-function appendChatImages(
-  container: HTMLElement,
-  images: ImageContent[],
-  className?: string,
-): HTMLElement | null {
-  if (images.length === 0) return null;
-  const grid = document.createElement("div");
-  grid.className = "chat-image-grid";
-  if (className) grid.classList.add(className);
-  if (images.length === 1) grid.classList.add("single");
-  images.forEach((image, index) => {
-    const number = String(index + 1);
-    const label = tpl(t("chatImageLabel"), { number });
-    const src = imageDataUrl(image);
-    const img = document.createElement("img");
-    img.className = "chat-image";
-    img.src = src;
-    img.alt = label;
-    img.title = label;
-    img.addEventListener("click", () =>
-      openImageLightbox(src, label, imageDownloadName(image, index)),
-    );
-    grid.appendChild(img);
-  });
-  container.appendChild(grid);
-  return grid;
-}
-
-function appendPresentedCode(container: HTMLElement, text: string, label: string): void {
-  const block = document.createElement("div");
-  block.className = "code-block presented-output-code";
-  const header = document.createElement("div");
-  header.className = "code-header";
-  const title = document.createElement("span");
-  title.className = "code-label";
-  title.textContent = label;
-  const pre = document.createElement("pre");
-  pre.textContent = text;
-  header.appendChild(title);
-  addCopyButton(header, text);
-  block.append(header, pre);
-  container.appendChild(wrapToolOutputPreview(block, pre));
-}
-
-function appendPresentedFile(
-  container: HTMLElement,
-  item: Extract<PresentedContentItem, { kind: "file" }>,
-): void {
-  const row = document.createElement("div");
-  row.className = "presented-output-file";
-  const icon = document.createElement("span");
-  icon.className = "chat-file-icon";
-  icon.innerHTML = attachFileIcon();
-  const name = document.createElement("span");
-  name.className = "chat-file-name";
-  name.textContent = item.name;
-  name.title = item.path ?? item.name;
-  row.append(icon, name);
-  if (item.path) {
-    const open = document.createElement("button");
-    open.type = "button";
-    open.className = "btn presented-output-action";
-    open.textContent = t("openFile");
-    open.addEventListener("click", async () => {
-      const result = await ideRequest({ type: "openFile", path: item.path! });
-      if (!result?.ok) {
-        addSystemBox("error", tpl(t("openFileFailed"), { error: result?.error ?? "?" }));
-      }
-    });
-    row.appendChild(open);
-  }
-  if (item.data) {
-    const download = document.createElement("a");
-    download.className = "btn presented-output-action";
-    download.href = `data:${item.mimeType ?? "application/octet-stream"};base64,${item.data}`;
-    download.download = item.name;
-    download.textContent = t("downloadFile");
-    row.appendChild(download);
-  }
-  container.appendChild(row);
-  if (item.text) appendPresentedCode(container, item.text, item.mimeType ?? item.name);
-}
-
-function appendPresentedItem(container: HTMLElement, item: PresentedContentItem): void {
-  if (item.kind === "text") {
-    if (item.format === "plain") {
-      const text = document.createElement("div");
-      text.className = "presented-output-text";
-      text.textContent = item.text;
-      container.appendChild(wrapToolOutputPreview(text));
-    } else {
-      appendPresentedCode(
-        container,
-        item.text,
-        item.language ?? (item.format === "json" ? "json" : t("code")),
-      );
-    }
-    return;
-  }
-  if (item.kind === "file") {
-    appendPresentedFile(container, item);
-    return;
-  }
-  if (item.kind === "media") {
-    const media =
-      item.mediaType === "audio"
-        ? document.createElement("audio")
-        : document.createElement("video");
-    media.className = "presented-output-media";
-    media.controls = true;
-    media.src = `data:${item.mimeType};base64,${item.data}`;
-    media.title = item.name ?? item.mimeType;
-    container.appendChild(media);
-    const download = document.createElement("a");
-    download.className = "btn presented-output-action";
-    download.href = media.src;
-    download.download = item.name ?? `pi-webview-${item.mediaType}`;
-    download.textContent = t("downloadFile");
-    container.appendChild(download);
-    return;
-  }
-  if (item.kind === "link") {
-    if (/^https?:\/\//i.test(item.uri)) {
-      const link = document.createElement("a");
-      link.className = "presented-output-link";
-      link.href = item.uri;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      link.textContent = item.name ?? item.uri;
-      container.appendChild(link);
-    } else {
-      const text = document.createElement("div");
-      text.className = "presented-output-text";
-      text.textContent = item.name ? `${item.name}: ${item.uri}` : item.uri;
-      container.appendChild(wrapToolOutputPreview(text));
-    }
-  }
-}
-
-function buildPresentedToolOutput(output: PendingToolOutput): HTMLElement {
-  const section = document.createElement("section");
-  section.className = "presented-tool-output";
-  if (output.isError) section.classList.add("error");
-  const source = document.createElement("div");
-  source.className = "presented-tool-source";
-  source.textContent = tpl(t("toolResultFrom"), { tool: output.toolName });
-  section.appendChild(source);
-  const images = output.content.items.flatMap((item) =>
-    item.kind === "image" ? [item.image] : [],
-  );
-  for (const item of output.content.items) {
-    if (item.kind !== "image") appendPresentedItem(section, item);
-  }
-  appendChatImages(section, images);
-  return section;
-}
-
-// Lightbox shared by sent and received images. Clicking outside or pressing
-// Escape closes it; the localized action downloads the original image bytes.
-function openImageLightbox(src: string, name: string, downloadName: string): void {
-  const backdrop = document.createElement("div");
-  backdrop.className = "modal-backdrop";
-  const content = document.createElement("div");
-  content.className = "lightbox-content";
-  const img = document.createElement("img");
-  img.className = "lightbox-img";
-  img.src = src;
-  img.alt = name;
-  const download = document.createElement("a");
-  download.className = "btn lightbox-download";
-  download.href = src;
-  download.download = downloadName;
-  download.textContent = t("downloadImage");
-  content.append(img, download);
-  backdrop.appendChild(content);
-  const close = () => {
-    backdrop.remove();
-    document.removeEventListener("keydown", esc);
-  };
-  const esc = (e: KeyboardEvent) => {
-    if (e.key === "Escape") close();
-  };
-  backdrop.addEventListener("click", (event) => {
-    if (event.target === backdrop) close();
-  });
-  document.addEventListener("keydown", esc);
-  document.body.appendChild(backdrop);
-}
-
 function showConfirm(
   message: string,
   ansiValue?: string,
@@ -9612,7 +9346,7 @@ function renderUserContent(content: unknown, timestamp = 0): void {
   if (!text && filePaths.length === 0 && images.length === 0) return;
 
   const wrapper = addMsg("user", null, timestamp);
-  appendChatImages(wrapper, images);
+  presentedUi.appendChatImages(wrapper, images);
   for (const path of filePaths) {
     const chip = document.createElement("div");
     chip.className = "chat-file";
