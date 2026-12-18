@@ -47,6 +47,7 @@ import { listWorkspaceDirectory, readWorkspaceFile } from "./workspace-files.ts"
 import {
   listSessions,
   forkSession,
+  forkSessionAt,
   moveSession,
   getSessionInfo,
   renameSessionFile,
@@ -1121,6 +1122,90 @@ function main(): void {
       });
     };
 
+    const handleForkClone = async (payload: {
+      type?: string;
+      entryId?: string;
+      id?: string;
+    }): Promise<void> => {
+      const command = payload.type === "clone" ? "clone" : "fork";
+      const responseId = payload.id ?? "";
+      const host = activeHost;
+      try {
+        const sourcePath = host.sessionPath;
+        if (!sourcePath) {
+          throw new Error(
+            "This session has not been saved yet. Send a message before cloning or forking it.",
+          );
+        }
+        const result =
+          command === "clone"
+            ? await forkSessionAt(sourcePath, { position: "at" })
+            : await forkSessionAt(sourcePath, {
+                entryId: String(payload.entryId ?? ""),
+                position: "before",
+              });
+        if (result.cancelled || !result.path) {
+          deliver({
+            channel: "rpc",
+            payload: {
+              type: "response",
+              command,
+              id: responseId,
+              success: true,
+              data: {
+                cancelled: true,
+                ...(result.text !== undefined ? { text: result.text } : {}),
+              },
+            },
+          });
+          return;
+        }
+        let cwd = host.workspaceDir;
+        try {
+          cwd = getSessionInfo(result.path).cwd ?? cwd;
+        } catch {
+          // keep the source workspace as fallback
+        }
+        const target =
+          findHost(result.path) ??
+          createSessionHost({
+            cwd,
+            sessionPath: result.path,
+            flags: host.cliFlags,
+            remoteRetained: remote,
+          });
+        bindHost(target);
+        const live = target.live.snapshot();
+        deliver({
+          channel: "rpc",
+          payload: {
+            type: "response",
+            command,
+            id: responseId,
+            success: true,
+            data: {
+              cancelled: false,
+              ...(result.text !== undefined ? { text: result.text } : {}),
+            },
+            ...(live.length > 0 ? { reattached: true } : {}),
+          },
+        });
+        for (const event of target.extensionUiState.events())
+          deliver({ channel: "rpc", payload: event });
+      } catch (err) {
+        deliver({
+          channel: "rpc",
+          payload: {
+            type: "response",
+            command,
+            id: responseId,
+            success: false,
+            error: err instanceof Error ? err.message : String(err),
+          },
+        });
+      }
+    };
+
     const stageCliFlags = (
       host: SessionHost,
       next: CliFlags,
@@ -1823,6 +1908,15 @@ function main(): void {
         }
         if (payload.type === "new_session") {
           handleNewSession(payload);
+          return;
+        }
+        if (payload.type === "fork" || payload.type === "clone") {
+          const forkPayload = frame.payload as {
+            type?: string;
+            entryId?: string;
+            id?: string;
+          };
+          void handleForkClone(forkPayload);
           return;
         }
         activeHost.pi.send(frame.payload);

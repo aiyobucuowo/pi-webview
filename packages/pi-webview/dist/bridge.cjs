@@ -3697,14 +3697,14 @@ var require_websocket_server = __commonJS({
 });
 
 // src/bridge/search.ts
-var import_node_fs2 = require("node:fs");
-var import_node_path2 = require("node:path");
+var import_node_fs4 = require("node:fs");
+var import_node_path4 = require("node:path");
 
 // src/bridge/sessions.ts
 var import_node_buffer = require("node:buffer");
-var import_node_os = require("node:os");
-var import_node_path = require("node:path");
-var import_node_fs = require("node:fs");
+var import_node_os2 = require("node:os");
+var import_node_path3 = require("node:path");
+var import_node_fs3 = require("node:fs");
 var import_node_crypto = require("node:crypto");
 
 // src/ide/agent-stop.ts
@@ -3806,14 +3806,364 @@ function writeJsonl(stream, obj) {
   return stream.write(JSON.stringify(obj) + "\n");
 }
 
+// src/bridge/history.ts
+var import_node_fs2 = require("node:fs");
+var import_node_path2 = require("node:path");
+var import_node_os = require("node:os");
+var import_node_url = require("node:url");
+
+// src/bridge/spawn.ts
+var import_node_fs = require("node:fs");
+var import_node_path = require("node:path");
+var import_node_child_process = require("node:child_process");
+var import_node_util = require("node:util");
+var execFileAsync = (0, import_node_util.promisify)(import_node_child_process.execFile);
+function piBinName(platform = process.platform) {
+  return platform === "win32" ? "pi.cmd" : "pi";
+}
+function findOnPath(bin, platform = process.platform) {
+  const pathEnv = process.env.PATH ?? "";
+  const sep4 = platform === "win32" ? ";" : ":";
+  const exts = platform === "win32" ? [".cmd", ".exe", ".bat", ""] : [""];
+  const pathApi = platform === "win32" ? import_node_path.win32 : import_node_path.posix;
+  for (const dir of pathEnv.split(sep4)) {
+    if (!dir) continue;
+    for (const ext of exts) {
+      const candidate = pathApi.join(dir, bin + ext);
+      try {
+        (0, import_node_fs.accessSync)(candidate, import_node_fs.constants.X_OK);
+        return candidate;
+      } catch {
+      }
+    }
+  }
+  return null;
+}
+function resolveDirectNode(piPath, platform = process.platform) {
+  if (platform !== "win32" || !piPath) return null;
+  const exe = process.execPath.toLowerCase();
+  const isNode = /node(\.exe)?$/.test(exe) && !/(electron|code|code-insiders)(\.exe)?$/.test(exe);
+  const node = isNode ? process.execPath : findOnPath("node.exe", platform) ?? fallbackNodePath();
+  if (!node) return null;
+  const launcher = parseShimScript(piPath);
+  if (!launcher) return null;
+  const managed = resolveManagedPiLauncher(launcher);
+  return managed ? {
+    node,
+    script: managed.script,
+    env: { PI_MANAGED_INSTALL_ROOT: managed.installRoot }
+  } : { node, script: launcher };
+}
+function resolveManagedPiLauncher(launcher) {
+  if ((0, import_node_path.basename)(launcher).toLowerCase() !== "pi-launcher.js") return null;
+  try {
+    const agentDir2 = (0, import_node_path.dirname)((0, import_node_path.dirname)(launcher));
+    const installRoot = (0, import_node_path.join)(agentDir2, "install");
+    const version = (0, import_node_fs.readFileSync)((0, import_node_path.join)(installRoot, "current-version"), "utf8").trim();
+    if (!version || version === "." || version === ".." || !/^[0-9A-Za-z._+-]+$/.test(version)) {
+      return null;
+    }
+    const packageDir = (0, import_node_path.join)(
+      installRoot,
+      "releases",
+      version,
+      "node_modules",
+      "@earendil-works",
+      "pi-coding-agent"
+    );
+    const packageJson = JSON.parse(
+      (0, import_node_fs.readFileSync)((0, import_node_path.join)(packageDir, "package.json"), "utf8")
+    );
+    const binPath = typeof packageJson.bin === "string" ? packageJson.bin : packageJson.bin?.pi;
+    if (!binPath) return null;
+    const script = (0, import_node_path.resolve)(packageDir, binPath);
+    const localPath = (0, import_node_path.relative)(packageDir, script);
+    if (localPath.startsWith("..") || (0, import_node_path.isAbsolute)(localPath) || !(0, import_node_fs.statSync)(script).isFile()) {
+      return null;
+    }
+    return { script, installRoot };
+  } catch {
+    return null;
+  }
+}
+function fallbackNodePath() {
+  const pf = process.env.ProgramFiles;
+  const pfX86 = process.env["ProgramFiles(x86)"];
+  const candidates = [
+    pf ? (0, import_node_path.join)(pf, "nodejs", "node.exe") : null,
+    pfX86 ? (0, import_node_path.join)(pfX86, "nodejs", "node.exe") : null
+  ].filter((p) => p !== null);
+  for (const p of candidates) {
+    try {
+      (0, import_node_fs.accessSync)(p, import_node_fs.constants.X_OK);
+      return p;
+    } catch {
+    }
+  }
+  return null;
+}
+function parseShimScript(shim) {
+  let text;
+  try {
+    text = (0, import_node_fs.readFileSync)(shim, "utf8");
+  } catch {
+    return null;
+  }
+  const localLauncher = text.match(/\bnode(?:\.exe)?\s+"%~dp0([^"\r\n]+\.js)"/i)?.[1];
+  if (localLauncher && !localLauncher.includes("..") && !localLauncher.startsWith("\\") && !localLauncher.startsWith("/") && !localLauncher.includes(":")) {
+    const script2 = (0, import_node_path.join)((0, import_node_path.dirname)(shim), ...localLauncher.split(/[\\/]+/));
+    try {
+      (0, import_node_fs.accessSync)(script2, import_node_fs.constants.X_OK);
+      return script2;
+    } catch {
+      return null;
+    }
+  }
+  const marker = "node_modules\\";
+  const i = text.indexOf(marker);
+  if (i < 0) return null;
+  let end = i + marker.length;
+  while (end < text.length && !/["'%\s]/.test(text[end] ?? "")) end++;
+  const rel = text.slice(i + marker.length, end).replace(/\//g, "\\");
+  if (!rel.toLowerCase().endsWith(".js") || rel.includes("..")) return null;
+  const script = (0, import_node_path.join)((0, import_node_path.dirname)(shim), "node_modules", rel);
+  try {
+    (0, import_node_fs.accessSync)(script, import_node_fs.constants.X_OK);
+    return script;
+  } catch {
+    return null;
+  }
+}
+function resolvePi(platform = process.platform, override) {
+  const requested = (override ?? "").trim();
+  if (requested) {
+    if (requested.includes("/") || requested.includes("\\")) {
+      try {
+        (0, import_node_fs.accessSync)(requested, import_node_fs.constants.X_OK);
+        return { command: requested, found: true, path: requested };
+      } catch {
+        return { command: requested, found: false, path: null };
+      }
+    }
+    const onPath = findOnPath(requested, platform);
+    return { command: requested, found: onPath !== null, path: onPath };
+  }
+  const bin = piBinName(platform);
+  const path = findOnPath(bin, platform);
+  return { command: bin, found: path !== null, path };
+}
+
+// src/bridge/history.ts
+var PI_PACKAGE = "@earendil-works/pi-coding-agent";
+function packageRootAt(dir) {
+  try {
+    const pkg = (0, import_node_path2.join)(dir, "package.json");
+    if (!(0, import_node_fs2.existsSync)(pkg)) return null;
+    const parsed = JSON.parse((0, import_node_fs2.readFileSync)(pkg, "utf8"));
+    return parsed.name === PI_PACKAGE ? dir : null;
+  } catch {
+    return null;
+  }
+}
+function packageRootFromBin(binPath) {
+  try {
+    const real = (0, import_node_fs2.realpathSync)(binPath);
+    let dir = (0, import_node_path2.dirname)(real);
+    for (let i = 0; i < 8; i++) {
+      const root = packageRootAt(dir);
+      if (root) return root;
+      const parent = (0, import_node_path2.dirname)(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  } catch {
+  }
+  try {
+    const shim = (0, import_node_fs2.readFileSync)(binPath, "utf8");
+    const match = shim.match(/["']([^"']*node_modules[\\/]@earendil-works[\\/]pi-coding-agent[\\/][^"']+)["']/);
+    if (match?.[1]) {
+      let dir = (0, import_node_path2.dirname)(match[1]);
+      for (let i = 0; i < 6; i++) {
+        const root = packageRootAt(dir);
+        if (root) return root;
+        const parent = (0, import_node_path2.dirname)(dir);
+        if (parent === dir) break;
+        dir = parent;
+      }
+    }
+  } catch {
+  }
+  return null;
+}
+function findPiPackageRoot() {
+  const piPath = resolvePi().path;
+  if (piPath) {
+    const fromBin = packageRootFromBin(piPath);
+    if (fromBin) return fromBin;
+  }
+  for (const dir of (process.env.PATH ?? "").split(import_node_path2.delimiter)) {
+    if (!dir) continue;
+    for (const name of process.platform === "win32" ? ["pi.cmd", "pi.exe", "pi"] : ["pi"]) {
+      const candidate = (0, import_node_path2.join)(dir, name);
+      if (!(0, import_node_fs2.existsSync)(candidate)) continue;
+      const root = packageRootFromBin(candidate);
+      if (root) return root;
+    }
+  }
+  const home = (0, import_node_os.homedir)();
+  const candidates = [
+    (0, import_node_path2.join)(home, ".npm-global", "lib", "node_modules", "@earendil-works", "pi-coding-agent"),
+    (0, import_node_path2.join)(home, ".local", "lib", "node_modules", "@earendil-works", "pi-coding-agent"),
+    (0, import_node_path2.join)(home, "node_modules", "@earendil-works", "pi-coding-agent"),
+    "/usr/local/lib/node_modules/@earendil-works/pi-coding-agent",
+    "/usr/lib/node_modules/@earendil-works/pi-coding-agent"
+  ];
+  for (const candidate of candidates) {
+    const root = packageRootAt(candidate);
+    if (root) return root;
+  }
+  return null;
+}
+var sdkPromise = null;
+async function loadPiSdk() {
+  if (!sdkPromise) {
+    sdkPromise = (async () => {
+      const root = findPiPackageRoot();
+      if (!root) return null;
+      try {
+        const mod = await import((0, import_node_url.pathToFileURL)((0, import_node_path2.join)(root, "dist", "index.js")).href);
+        if (typeof mod.SessionManager?.open === "function") return mod;
+      } catch {
+      }
+      return null;
+    })();
+  }
+  return sdkPromise;
+}
+var historyCache = /* @__PURE__ */ new Map();
+var HISTORY_CACHE_LIMIT = 6;
+function fileSignature(path) {
+  try {
+    const st = (0, import_node_fs2.statSync)(path);
+    if (!st.isFile()) return null;
+    return `${st.mtimeMs}:${st.size}`;
+  } catch {
+    return null;
+  }
+}
+async function loadHistory(path) {
+  const signature = fileSignature(path);
+  if (!signature) return null;
+  const cached = historyCache.get(path);
+  if (cached && cached.signature === signature) {
+    historyCache.delete(path);
+    historyCache.set(path, cached);
+    return cached;
+  }
+  const sdk = await loadPiSdk();
+  if (!sdk) return null;
+  try {
+    const manager = sdk.SessionManager.open(path);
+    const context = manager.buildSessionContext();
+    const messages = Array.isArray(context.messages) ? context.messages : [];
+    const entries = manager.getEntries().map((entry2) => compactHistoryEntry(entry2));
+    let entryIds = [];
+    try {
+      const projection = manager.buildSessionProjection?.();
+      if (Array.isArray(projection?.entries)) {
+        for (const projected of projection.entries) {
+          const id = typeof projected?.sourceEntry?.id === "string" ? projected.sourceEntry.id : void 0;
+          const count = Array.isArray(projected?.messages) ? projected.messages.length : 0;
+          for (let index = 0; index < count; index += 1) entryIds.push(id);
+        }
+      }
+    } catch {
+      entryIds = [];
+    }
+    if (entryIds.length !== messages.length) entryIds = [];
+    const entry = {
+      signature,
+      messages,
+      entries,
+      leafId: manager.getLeafId(),
+      entryIds
+    };
+    historyCache.delete(path);
+    historyCache.set(path, entry);
+    while (historyCache.size > HISTORY_CACHE_LIMIT) {
+      const oldest = historyCache.keys().next().value;
+      if (oldest === void 0) break;
+      historyCache.delete(oldest);
+    }
+    return entry;
+  } catch {
+    return null;
+  }
+}
+function userMessageText(message) {
+  const content = message?.content;
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content.map((block) => {
+      const value = block;
+      return typeof value.text === "string" && value.type === "text" ? value.text : "";
+    }).filter(Boolean).join(" ");
+  }
+  return "";
+}
+async function readSessionUserMessages(path) {
+  if (!path || !path.endsWith(".jsonl")) return null;
+  const history = await loadHistory(path);
+  if (!history) return null;
+  const items = [];
+  history.messages.forEach((message, index) => {
+    if (message?.role !== "user") return;
+    const text = userMessageText(message).replace(/\s+/g, " ").trim().slice(0, 300);
+    const entryId = history.entryIds[index];
+    items.push({ index, text, ...entryId ? { entryId } : {} });
+  });
+  return {
+    signature: history.signature,
+    total: history.messages.length,
+    items
+  };
+}
+async function findSessionEntryIndex(path, entryId) {
+  if (!path || !path.endsWith(".jsonl") || !entryId) return null;
+  const history = await loadHistory(path);
+  if (!history) return null;
+  const index = history.entryIds.indexOf(entryId);
+  if (index < 0) return null;
+  return { index, total: history.messages.length, signature: history.signature };
+}
+async function readSessionHistoryWindow(path, opts = {}) {
+  if (!path || !path.endsWith(".jsonl")) return null;
+  const history = await loadHistory(path);
+  if (!history) return null;
+  const total = history.messages.length;
+  const limit = Math.min(1e3, Math.max(1, Math.round(opts.limit ?? 120)));
+  const before = Math.max(0, Math.round(opts.before ?? 0));
+  const end = Math.max(0, total - before);
+  const start = Math.max(0, end - limit);
+  return {
+    messages: history.messages.slice(start, end),
+    entries: history.entries,
+    leafId: history.leafId,
+    total,
+    start,
+    end,
+    signature: history.signature
+  };
+}
+
 // src/bridge/sessions.ts
 function defaultSessionDir() {
-  return (0, import_node_path.join)((0, import_node_os.homedir)(), ".pi", "agent", "sessions");
+  return (0, import_node_path3.join)((0, import_node_os2.homedir)(), ".pi", "agent", "sessions");
 }
 function listSessions(dir = defaultSessionDir(), workspace, workspaces) {
   let projectDirs;
   try {
-    projectDirs = (0, import_node_fs.readdirSync)(dir);
+    projectDirs = (0, import_node_fs3.readdirSync)(dir);
   } catch {
     return [];
   }
@@ -3827,17 +4177,17 @@ function listSessions(dir = defaultSessionDir(), workspace, workspaces) {
   }
   const out = [];
   for (const proj of projectDirs) {
-    const projPath = (0, import_node_path.join)(dir, proj);
+    const projPath = (0, import_node_path3.join)(dir, proj);
     let files;
     try {
-      files = (0, import_node_fs.readdirSync)(projPath);
+      files = (0, import_node_fs3.readdirSync)(projPath);
     } catch {
       continue;
     }
     const decodedWorkspace = decodeProjectFolder(proj);
     for (const f of files) {
       if (!f.endsWith(".jsonl")) continue;
-      const path = (0, import_node_path.join)(projPath, f);
+      const path = (0, import_node_path3.join)(projPath, f);
       const cached = getSessionInfo(path);
       const info = !cached.cwd && decodedWorkspace ? { ...cached, cwd: decodedWorkspace } : cached;
       if (workspace && !samePath(info.cwd, workspace) && !samePath(decodedWorkspace, workspace)) {
@@ -3857,7 +4207,7 @@ function sessionMetadata(path) {
   const info = { path };
   if (!path) return { info };
   try {
-    const { mtimeMs, size } = (0, import_node_fs.statSync)(path);
+    const { mtimeMs, size } = (0, import_node_fs3.statSync)(path);
     const hit = infoCache.get(path);
     if (hit && hit.info.mtime === mtimeMs && hit.info.sizeBytes === size) {
       infoCache.delete(path);
@@ -3883,7 +4233,7 @@ function sessionMetadata(path) {
 function listSessionFiles(workspaces, dir = defaultSessionDir()) {
   let projectDirs;
   try {
-    projectDirs = (0, import_node_fs.readdirSync)(dir);
+    projectDirs = (0, import_node_fs3.readdirSync)(dir);
   } catch {
     return [];
   }
@@ -3894,18 +4244,18 @@ function listSessionFiles(workspaces, dir = defaultSessionDir()) {
   }
   const files = [];
   for (const folder of projectDirs) {
-    const projPath = (0, import_node_path.join)(dir, folder);
+    const projPath = (0, import_node_path3.join)(dir, folder);
     let entries;
     try {
-      entries = (0, import_node_fs.readdirSync)(projPath);
+      entries = (0, import_node_fs3.readdirSync)(projPath);
     } catch {
       continue;
     }
     for (const name of entries) {
       if (!name.endsWith(".jsonl")) continue;
-      const path = (0, import_node_path.join)(projPath, name);
+      const path = (0, import_node_path3.join)(projPath, name);
       try {
-        const st = (0, import_node_fs.statSync)(path);
+        const st = (0, import_node_fs3.statSync)(path);
         if (st.isFile()) files.push({ path, mtime: st.mtimeMs });
       } catch {
       }
@@ -3927,11 +4277,11 @@ function sessionPathForId(id, dir = defaultSessionDir()) {
 function renameSessionFile(path, name) {
   const sanitized = name.replace(/[\r\n]+/g, " ").trim();
   if (!sanitized) throw new Error("empty session name");
-  if (!path.endsWith(".jsonl") || !(0, import_node_fs.existsSync)(path)) {
+  if (!path.endsWith(".jsonl") || !(0, import_node_fs3.existsSync)(path)) {
     throw new Error("session not found");
   }
   let parentId;
-  for (const raw of (0, import_node_fs.readFileSync)(path, "utf8").trimEnd().split("\n").reverse()) {
+  for (const raw of (0, import_node_fs3.readFileSync)(path, "utf8").trimEnd().split("\n").reverse()) {
     if (!raw.trim()) continue;
     try {
       const previous = JSON.parse(raw);
@@ -3947,28 +4297,28 @@ function renameSessionFile(path, name) {
     timestamp: (/* @__PURE__ */ new Date()).toISOString(),
     name: sanitized
   };
-  (0, import_node_fs.appendFileSync)(path, JSON.stringify(entry) + "\n");
+  (0, import_node_fs3.appendFileSync)(path, JSON.stringify(entry) + "\n");
   infoCache.delete(path);
 }
 function deleteSessionFile(path) {
   if (!path.endsWith(".jsonl")) throw new Error("invalid path");
-  if (!(0, import_node_fs.existsSync)(path)) return;
-  (0, import_node_fs.unlinkSync)(path);
+  if (!(0, import_node_fs3.existsSync)(path)) return;
+  (0, import_node_fs3.unlinkSync)(path);
   infoCache.delete(path);
 }
 function scanSessionLines(path, visit) {
   const parser = createJsonlParser(visit);
-  const fd = (0, import_node_fs.openSync)(path, "r");
+  const fd = (0, import_node_fs3.openSync)(path, "r");
   try {
     const buffer = Buffer.allocUnsafe(64 * 1024);
     for (; ; ) {
-      const bytes = (0, import_node_fs.readSync)(fd, buffer, 0, buffer.length, null);
+      const bytes = (0, import_node_fs3.readSync)(fd, buffer, 0, buffer.length, null);
       if (!bytes) break;
       parser.push(buffer.subarray(0, bytes));
     }
     parser.flush();
   } finally {
-    (0, import_node_fs.closeSync)(fd);
+    (0, import_node_fs3.closeSync)(fd);
   }
 }
 function parseSessionLine(line) {
@@ -4088,17 +4438,117 @@ function userText(content) {
 function forkSession(sourcePath, workspace, dir = defaultSessionDir()) {
   return { path: writeSessionCopy(sourcePath, workspace, dir, "fork") };
 }
+function forkUserText(content) {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.filter(
+    (part) => !!part && typeof part === "object" && part.type === "text" && typeof part.text === "string"
+  ).map((part) => part.text).join("");
+}
+function writeEmptyForkHeader(path, sourcePath, manager) {
+  if ((0, import_node_fs3.existsSync)(path)) return;
+  const header = {
+    type: "session",
+    version: 3,
+    id: manager.getSessionId?.() ?? (0, import_node_crypto.randomUUID)(),
+    timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+    cwd: manager.getCwd?.() ?? process.cwd(),
+    parentSession: sourcePath
+  };
+  (0, import_node_fs3.writeFileSync)(path, `${JSON.stringify(header)}
+`, { mode: 384 });
+}
+function rewriteForkParent(path, sourcePath) {
+  if (!(0, import_node_fs3.existsSync)(path)) return;
+  const content = (0, import_node_fs3.readFileSync)(path, "utf8");
+  const newline = content.indexOf("\n");
+  const first = newline >= 0 ? content.slice(0, newline) : content;
+  let header;
+  try {
+    header = JSON.parse(first);
+  } catch {
+    return;
+  }
+  if (header.type !== "session") return;
+  header.parentSession = sourcePath;
+  const rest = newline >= 0 ? content.slice(newline + 1) : "";
+  (0, import_node_fs3.writeFileSync)(path, `${JSON.stringify(header)}
+${rest}`);
+}
+async function forkSessionAt(sourcePath, options = {}) {
+  if (!(0, import_node_fs3.existsSync)(sourcePath)) {
+    throw new Error(
+      "This session has not been saved yet. Send a message before cloning or forking it."
+    );
+  }
+  const sdk = await loadPiSdk();
+  if (!sdk) throw new Error("pi SDK unavailable for forking");
+  const raw = (0, import_node_fs3.readFileSync)(sourcePath, "utf8");
+  const lines = raw.split("\n");
+  if (!raw.endsWith("\n")) lines.pop();
+  const snapshot = lines.filter((line) => line.trim()).join("\n") + "\n";
+  if (!snapshot) throw new Error("invalid source session (empty)");
+  const tempDir = (0, import_node_fs3.mkdtempSync)((0, import_node_path3.join)((0, import_node_os2.tmpdir)(), "pi-webview-fork-"));
+  const tempPath = (0, import_node_path3.join)(tempDir, "source.jsonl");
+  try {
+    (0, import_node_fs3.writeFileSync)(tempPath, snapshot, { mode: 384 });
+    const sessionDir = (0, import_node_path3.dirname)(sourcePath);
+    const manager = sdk.SessionManager.open(tempPath, sessionDir);
+    let targetLeafId;
+    let selectedText;
+    if (options.position === "at") {
+      targetLeafId = manager.getLeafId() ?? void 0;
+      if (!targetLeafId) {
+        throw new Error("Cannot clone session: no current entry selected");
+      }
+    } else {
+      const entryId = options.entryId ?? "";
+      const entry = manager.getEntry?.(entryId);
+      if (!entry || entry.type !== "message" || entry.message?.role !== "user") {
+        throw new Error("Invalid entry ID for forking");
+      }
+      targetLeafId = entry.parentId;
+      selectedText = forkUserText(entry.message.content);
+    }
+    let newPath;
+    if (!targetLeafId) {
+      const create = sdk.SessionManager.create;
+      if (!create) throw new Error("pi SessionManager.create unavailable");
+      const created = create(
+        manager.getCwd?.() ?? process.cwd(),
+        sessionDir,
+        { parentSession: sourcePath }
+      );
+      newPath = created.getSessionFile?.();
+      if (!newPath) throw new Error("Failed to create forked session");
+      writeEmptyForkHeader(newPath, sourcePath, created);
+    } else {
+      newPath = manager.createBranchedSession?.(targetLeafId);
+      if (!newPath) throw new Error("Failed to create forked session");
+      rewriteForkParent(newPath, sourcePath);
+      writeEmptyForkHeader(newPath, sourcePath, manager);
+    }
+    infoCache.delete(newPath);
+    return {
+      path: newPath,
+      cancelled: false,
+      ...selectedText !== void 0 ? { text: selectedText } : {}
+    };
+  } finally {
+    (0, import_node_fs3.rmSync)(tempDir, { recursive: true, force: true });
+  }
+}
 function moveSession(sourcePath, workspace, dir = defaultSessionDir()) {
-  const before = (0, import_node_fs.statSync)(sourcePath);
+  const before = (0, import_node_fs3.statSync)(sourcePath);
   const path = writeSessionCopy(sourcePath, workspace, dir, "move");
   try {
-    const after = (0, import_node_fs.statSync)(sourcePath);
+    const after = (0, import_node_fs3.statSync)(sourcePath);
     if (before.dev !== after.dev || before.ino !== after.ino || before.size !== after.size || before.mtimeMs !== after.mtimeMs) {
       throw new Error("source session changed during the move");
     }
-    (0, import_node_fs.unlinkSync)(sourcePath);
+    (0, import_node_fs3.unlinkSync)(sourcePath);
   } catch (error) {
-    (0, import_node_fs.rmSync)(path, { force: true });
+    (0, import_node_fs3.rmSync)(path, { force: true });
     throw error;
   }
   infoCache.delete(sourcePath);
@@ -4107,12 +4557,12 @@ function moveSession(sourcePath, workspace, dir = defaultSessionDir()) {
 function writeSessionCopy(sourcePath, workspace, dir, action) {
   const id = (0, import_node_crypto.randomUUID)();
   const timestamp = (/* @__PURE__ */ new Date()).toISOString();
-  const projDir = (0, import_node_path.join)(dir, encodeProjectFolder(workspace));
-  (0, import_node_fs.mkdirSync)(projDir, { recursive: true });
+  const projDir = (0, import_node_path3.join)(dir, encodeProjectFolder(workspace));
+  (0, import_node_fs3.mkdirSync)(projDir, { recursive: true });
   const fileTimestamp = timestamp.replace(/[:.]/g, "-");
-  const newPath = (0, import_node_path.join)(projDir, `${fileTimestamp}_${id}.jsonl`);
+  const newPath = (0, import_node_path3.join)(projDir, `${fileTimestamp}_${id}.jsonl`);
   const staging = `${newPath}.tmp`;
-  const fd = (0, import_node_fs.openSync)(staging, "wx", 384);
+  const fd = (0, import_node_fs3.openSync)(staging, "wx", 384);
   try {
     try {
       let hasHeader = false;
@@ -4137,17 +4587,17 @@ function writeSessionCopy(sourcePath, workspace, dir, action) {
           delete entry.data.browserToolPermissions;
           line = JSON.stringify(entry);
         }
-        (0, import_node_fs.writeFileSync)(fd, line + "\n");
+        (0, import_node_fs3.writeFileSync)(fd, line + "\n");
       });
       if (!hasHeader) throw new Error("invalid source session (no header)");
-      (0, import_node_fs.fsyncSync)(fd);
+      (0, import_node_fs3.fsyncSync)(fd);
     } finally {
-      (0, import_node_fs.closeSync)(fd);
+      (0, import_node_fs3.closeSync)(fd);
     }
-    (0, import_node_fs.renameSync)(staging, newPath);
+    (0, import_node_fs3.renameSync)(staging, newPath);
     return newPath;
   } catch (error) {
-    (0, import_node_fs.rmSync)(staging, { force: true });
+    (0, import_node_fs3.rmSync)(staging, { force: true });
     throw error;
   }
 }
@@ -4172,10 +4622,10 @@ function encodeProjectFolder(path) {
 var CLI_FLAGS_CUSTOM_TYPE = "pi-webview-cli-flags";
 var SESSION_SETTINGS_CUSTOM_TYPE = "pi-webview-session-settings";
 function appendSessionCustomEntry(path, customType, data) {
-  if (!(0, import_node_fs.existsSync)(path)) return;
+  if (!(0, import_node_fs3.existsSync)(path)) return;
   try {
     let parentId;
-    const lines = (0, import_node_fs.readFileSync)(path, "utf-8").trimEnd().split("\n");
+    const lines = (0, import_node_fs3.readFileSync)(path, "utf-8").trimEnd().split("\n");
     for (let i = lines.length - 1; i >= 0; i--) {
       const t = (lines[i] ?? "").trim();
       if (!t) continue;
@@ -4193,7 +4643,7 @@ function appendSessionCustomEntry(path, customType, data) {
       ...parentId ? { parentId } : {},
       timestamp: (/* @__PURE__ */ new Date()).toISOString()
     };
-    (0, import_node_fs.appendFileSync)(path, JSON.stringify(entry) + "\n");
+    (0, import_node_fs3.appendFileSync)(path, JSON.stringify(entry) + "\n");
     infoCache.delete(path);
   } catch {
   }
@@ -4244,7 +4694,7 @@ function argsText(args) {
 function buildIndex(path) {
   let st;
   try {
-    st = (0, import_node_fs2.statSync)(path);
+    st = (0, import_node_fs4.statSync)(path);
     if (!st.isFile()) return null;
   } catch {
     return null;
@@ -4258,7 +4708,7 @@ function buildIndex(path) {
   }
   let raw;
   try {
-    raw = (0, import_node_fs2.readFileSync)(path, "utf8");
+    raw = (0, import_node_fs4.readFileSync)(path, "utf8");
   } catch {
     return null;
   }
@@ -4355,7 +4805,7 @@ function buildIndex(path) {
   return index;
 }
 function sessionCwd(path) {
-  const folder = (0, import_node_path2.basename)((0, import_node_path2.dirname)(path));
+  const folder = (0, import_node_path4.basename)((0, import_node_path4.dirname)(path));
   const decoded = decodeProjectFolder(folder);
   return decoded ?? void 0;
 }
@@ -4450,14 +4900,14 @@ function listSessionTools(opts) {
 }
 
 // src/bridge/children.ts
-var import_node_fs3 = require("node:fs");
-var import_node_path3 = require("node:path");
+var import_node_fs5 = require("node:fs");
+var import_node_path5 = require("node:path");
 var headerCache = /* @__PURE__ */ new Map();
 var HEADER_CACHE_LIMIT = 400;
 function readHeader(path) {
   let st;
   try {
-    st = (0, import_node_fs3.statSync)(path);
+    st = (0, import_node_fs5.statSync)(path);
     if (!st.isFile()) return null;
   } catch {
     return null;
@@ -4472,9 +4922,9 @@ function readHeader(path) {
   let header = null;
   let fd = null;
   try {
-    fd = (0, import_node_fs3.openSync)(path, "r");
+    fd = (0, import_node_fs5.openSync)(path, "r");
     const buffer = Buffer.allocUnsafe(64 * 1024);
-    const bytes = (0, import_node_fs3.readSync)(fd, buffer, 0, buffer.length, 0);
+    const bytes = (0, import_node_fs5.readSync)(fd, buffer, 0, buffer.length, 0);
     if (bytes > 0) {
       const text = buffer.toString("utf8", 0, bytes);
       const newline = text.indexOf("\n");
@@ -4487,7 +4937,7 @@ function readHeader(path) {
   } finally {
     if (fd !== null) {
       try {
-        (0, import_node_fs3.closeSync)(fd);
+        (0, import_node_fs5.closeSync)(fd);
       } catch {
       }
     }
@@ -4504,12 +4954,12 @@ function collectJsonl(dir, out, depth) {
   if (depth > 8) return;
   let entries;
   try {
-    entries = (0, import_node_fs3.readdirSync)(dir, { withFileTypes: true });
+    entries = (0, import_node_fs5.readdirSync)(dir, { withFileTypes: true });
   } catch {
     return;
   }
   for (const entry of entries) {
-    const full = (0, import_node_path3.join)(dir, entry.name);
+    const full = (0, import_node_path5.join)(dir, entry.name);
     if (entry.isDirectory()) {
       if (entry.name === "node_modules" || entry.name === ".git") continue;
       collectJsonl(full, out, depth + 1);
@@ -4552,7 +5002,7 @@ var SUMMARY_CACHE_LIMIT = 120;
 function readChildSummary(path, header) {
   let st;
   try {
-    st = (0, import_node_fs3.statSync)(path);
+    st = (0, import_node_fs5.statSync)(path);
     if (!st.isFile()) return null;
   } catch {
     return null;
@@ -4566,7 +5016,7 @@ function readChildSummary(path, header) {
   }
   let raw;
   try {
-    raw = (0, import_node_fs3.readFileSync)(path, "utf8");
+    raw = (0, import_node_fs5.readFileSync)(path, "utf8");
   } catch {
     return null;
   }
@@ -4670,14 +5120,14 @@ function readChildSummary(path, header) {
 function listChildSessions(parentPath, dir = defaultSessionDir()) {
   if (!parentPath) return [];
   const files = [];
-  const relativeParent = (0, import_node_path3.relative)(dir, parentPath);
+  const relativeParent = (0, import_node_path5.relative)(dir, parentPath);
   const parentParts = relativeParent.split(/[\\/]/).filter(Boolean);
-  const scanRoot = parentParts.length >= 2 && !relativeParent.startsWith("..") ? (0, import_node_path3.join)(dir, parentParts[0] ?? "") : dir;
+  const scanRoot = parentParts.length >= 2 && !relativeParent.startsWith("..") ? (0, import_node_path5.join)(dir, parentParts[0] ?? "") : dir;
   collectJsonl(scanRoot, files, 0);
   const byKey = /* @__PURE__ */ new Map();
   for (const path of files) {
     if (samePath(path, parentPath)) continue;
-    const relativePath = (0, import_node_path3.relative)(dir, path);
+    const relativePath = (0, import_node_path5.relative)(dir, path);
     const parts = relativePath.split(/[\\/]/).filter(Boolean);
     if (parts.length <= 2) continue;
     const header = readHeader(path);
@@ -4688,7 +5138,7 @@ function listChildSessions(parentPath, dir = defaultSessionDir()) {
     const id = typeof header.id === "string" ? header.id : "";
     const key = id || path;
     const existing = byKey.get(key);
-    const preferCurrent = (0, import_node_path3.basename)(path) === "session.jsonl" && (!existing || (0, import_node_path3.basename)(existing.path) !== "session.jsonl");
+    const preferCurrent = (0, import_node_path5.basename)(path) === "session.jsonl" && (!existing || (0, import_node_path5.basename)(existing.path) !== "session.jsonl");
     if (!existing || preferCurrent) byKey.set(key, { path, header });
   }
   const children = [];
@@ -4767,147 +5217,6 @@ var ModelConfigFallback = class {
     this.applied = false;
   }
 };
-
-// src/bridge/spawn.ts
-var import_node_fs4 = require("node:fs");
-var import_node_path4 = require("node:path");
-var import_node_child_process = require("node:child_process");
-var import_node_util = require("node:util");
-var execFileAsync = (0, import_node_util.promisify)(import_node_child_process.execFile);
-function piBinName(platform = process.platform) {
-  return platform === "win32" ? "pi.cmd" : "pi";
-}
-function findOnPath(bin, platform = process.platform) {
-  const pathEnv = process.env.PATH ?? "";
-  const sep4 = platform === "win32" ? ";" : ":";
-  const exts = platform === "win32" ? [".cmd", ".exe", ".bat", ""] : [""];
-  const pathApi = platform === "win32" ? import_node_path4.win32 : import_node_path4.posix;
-  for (const dir of pathEnv.split(sep4)) {
-    if (!dir) continue;
-    for (const ext of exts) {
-      const candidate = pathApi.join(dir, bin + ext);
-      try {
-        (0, import_node_fs4.accessSync)(candidate, import_node_fs4.constants.X_OK);
-        return candidate;
-      } catch {
-      }
-    }
-  }
-  return null;
-}
-function resolveDirectNode(piPath, platform = process.platform) {
-  if (platform !== "win32" || !piPath) return null;
-  const exe = process.execPath.toLowerCase();
-  const isNode = /node(\.exe)?$/.test(exe) && !/(electron|code|code-insiders)(\.exe)?$/.test(exe);
-  const node = isNode ? process.execPath : findOnPath("node.exe", platform) ?? fallbackNodePath();
-  if (!node) return null;
-  const launcher = parseShimScript(piPath);
-  if (!launcher) return null;
-  const managed = resolveManagedPiLauncher(launcher);
-  return managed ? {
-    node,
-    script: managed.script,
-    env: { PI_MANAGED_INSTALL_ROOT: managed.installRoot }
-  } : { node, script: launcher };
-}
-function resolveManagedPiLauncher(launcher) {
-  if ((0, import_node_path4.basename)(launcher).toLowerCase() !== "pi-launcher.js") return null;
-  try {
-    const agentDir2 = (0, import_node_path4.dirname)((0, import_node_path4.dirname)(launcher));
-    const installRoot = (0, import_node_path4.join)(agentDir2, "install");
-    const version = (0, import_node_fs4.readFileSync)((0, import_node_path4.join)(installRoot, "current-version"), "utf8").trim();
-    if (!version || version === "." || version === ".." || !/^[0-9A-Za-z._+-]+$/.test(version)) {
-      return null;
-    }
-    const packageDir = (0, import_node_path4.join)(
-      installRoot,
-      "releases",
-      version,
-      "node_modules",
-      "@earendil-works",
-      "pi-coding-agent"
-    );
-    const packageJson = JSON.parse(
-      (0, import_node_fs4.readFileSync)((0, import_node_path4.join)(packageDir, "package.json"), "utf8")
-    );
-    const binPath = typeof packageJson.bin === "string" ? packageJson.bin : packageJson.bin?.pi;
-    if (!binPath) return null;
-    const script = (0, import_node_path4.resolve)(packageDir, binPath);
-    const localPath = (0, import_node_path4.relative)(packageDir, script);
-    if (localPath.startsWith("..") || (0, import_node_path4.isAbsolute)(localPath) || !(0, import_node_fs4.statSync)(script).isFile()) {
-      return null;
-    }
-    return { script, installRoot };
-  } catch {
-    return null;
-  }
-}
-function fallbackNodePath() {
-  const pf = process.env.ProgramFiles;
-  const pfX86 = process.env["ProgramFiles(x86)"];
-  const candidates = [
-    pf ? (0, import_node_path4.join)(pf, "nodejs", "node.exe") : null,
-    pfX86 ? (0, import_node_path4.join)(pfX86, "nodejs", "node.exe") : null
-  ].filter((p) => p !== null);
-  for (const p of candidates) {
-    try {
-      (0, import_node_fs4.accessSync)(p, import_node_fs4.constants.X_OK);
-      return p;
-    } catch {
-    }
-  }
-  return null;
-}
-function parseShimScript(shim) {
-  let text;
-  try {
-    text = (0, import_node_fs4.readFileSync)(shim, "utf8");
-  } catch {
-    return null;
-  }
-  const localLauncher = text.match(/\bnode(?:\.exe)?\s+"%~dp0([^"\r\n]+\.js)"/i)?.[1];
-  if (localLauncher && !localLauncher.includes("..") && !localLauncher.startsWith("\\") && !localLauncher.startsWith("/") && !localLauncher.includes(":")) {
-    const script2 = (0, import_node_path4.join)((0, import_node_path4.dirname)(shim), ...localLauncher.split(/[\\/]+/));
-    try {
-      (0, import_node_fs4.accessSync)(script2, import_node_fs4.constants.X_OK);
-      return script2;
-    } catch {
-      return null;
-    }
-  }
-  const marker = "node_modules\\";
-  const i = text.indexOf(marker);
-  if (i < 0) return null;
-  let end = i + marker.length;
-  while (end < text.length && !/["'%\s]/.test(text[end] ?? "")) end++;
-  const rel = text.slice(i + marker.length, end).replace(/\//g, "\\");
-  if (!rel.toLowerCase().endsWith(".js") || rel.includes("..")) return null;
-  const script = (0, import_node_path4.join)((0, import_node_path4.dirname)(shim), "node_modules", rel);
-  try {
-    (0, import_node_fs4.accessSync)(script, import_node_fs4.constants.X_OK);
-    return script;
-  } catch {
-    return null;
-  }
-}
-function resolvePi(platform = process.platform, override) {
-  const requested = (override ?? "").trim();
-  if (requested) {
-    if (requested.includes("/") || requested.includes("\\")) {
-      try {
-        (0, import_node_fs4.accessSync)(requested, import_node_fs4.constants.X_OK);
-        return { command: requested, found: true, path: requested };
-      } catch {
-        return { command: requested, found: false, path: null };
-      }
-    }
-    const onPath = findOnPath(requested, platform);
-    return { command: requested, found: onPath !== null, path: onPath };
-  }
-  const bin = piBinName(platform);
-  const path = findOnPath(bin, platform);
-  return { command: bin, found: path !== null, path };
-}
 
 // src/bridge/pi-process.ts
 var PiProcess = class {
@@ -5340,9 +5649,9 @@ function createMockIde(log) {
 }
 
 // src/bridge/config.ts
-var import_node_os3 = require("node:os");
-var import_node_path6 = require("node:path");
-var import_node_fs6 = require("node:fs");
+var import_node_os4 = require("node:os");
+var import_node_path7 = require("node:path");
+var import_node_fs7 = require("node:fs");
 
 // src/ide/speech-config.ts
 var DEFAULT_SPEECH_TO_TEXT_SHORTCUTS = {
@@ -5457,35 +5766,35 @@ function normalizeTimeFormat(value) {
 }
 
 // src/bridge/trust.ts
-var import_node_os2 = require("node:os");
-var import_node_path5 = require("node:path");
-var import_node_fs5 = require("node:fs");
+var import_node_os3 = require("node:os");
+var import_node_path6 = require("node:path");
+var import_node_fs6 = require("node:fs");
 function readJson(path) {
   try {
-    return JSON.parse((0, import_node_fs5.readFileSync)(path, "utf-8"));
+    return JSON.parse((0, import_node_fs6.readFileSync)(path, "utf-8"));
   } catch {
     return null;
   }
 }
 function trustDir() {
-  return (0, import_node_path5.join)((0, import_node_os2.homedir)(), ".pi", "agent");
+  return (0, import_node_path6.join)((0, import_node_os3.homedir)(), ".pi", "agent");
 }
 function findTrust(trustFile, workspace) {
   let current = workspace;
   for (; ; ) {
     if (current in trustFile) return trustFile[current] === true;
-    const parent = (0, import_node_path5.dirname)(current);
+    const parent = (0, import_node_path6.dirname)(current);
     if (parent === current) return void 0;
     current = parent;
   }
 }
 function trustParentPath(workspace) {
-  const parent = (0, import_node_path5.dirname)(workspace);
+  const parent = (0, import_node_path6.dirname)(workspace);
   return parent === workspace ? void 0 : parent;
 }
 function getTrust(workspace, dir = trustDir()) {
-  const trustFile = readJson((0, import_node_path5.join)(dir, "trust.json"));
-  const settings = readJson((0, import_node_path5.join)(dir, "settings.json"));
+  const trustFile = readJson((0, import_node_path6.join)(dir, "trust.json"));
+  const settings = readJson((0, import_node_path6.join)(dir, "settings.json"));
   const defaultTrust = settings?.defaultProjectTrust;
   const decision = trustFile ? findTrust(trustFile, workspace) : void 0;
   const status = decision !== void 0 ? decision ? "trusted" : "untrusted" : defaultTrust === "always" ? "trusted" : "untrusted";
@@ -5525,14 +5834,14 @@ function updatesFor(workspace, id) {
 }
 function writeTrustUpdates(updates, dir) {
   if (updates.length === 0) return;
-  const path = (0, import_node_path5.join)(dir, "trust.json");
+  const path = (0, import_node_path6.join)(dir, "trust.json");
   const trustFile = readJson(path) ?? {};
   for (const { path: entry, decision } of updates) {
     if (decision === null) delete trustFile[entry];
     else trustFile[entry] = decision;
   }
-  (0, import_node_fs5.mkdirSync)(dir, { recursive: true });
-  (0, import_node_fs5.writeFileSync)(path, JSON.stringify(trustFile, null, 2) + "\n");
+  (0, import_node_fs6.mkdirSync)(dir, { recursive: true });
+  (0, import_node_fs6.writeFileSync)(path, JSON.stringify(trustFile, null, 2) + "\n");
 }
 function applyTrustOption(workspace, id, dir = trustDir()) {
   const option = trustOptions(workspace).find((o) => o.id === id);
@@ -5630,7 +5939,7 @@ var DEFAULT_COMPACTION = {
 };
 function readCompactionSettings() {
   try {
-    const raw = (0, import_node_fs6.readFileSync)((0, import_node_path6.join)((0, import_node_os3.homedir)(), ".pi", "config.json"), "utf8");
+    const raw = (0, import_node_fs7.readFileSync)((0, import_node_path7.join)((0, import_node_os4.homedir)(), ".pi", "config.json"), "utf8");
     const conf = JSON.parse(raw);
     return {
       enabled: conf.compaction?.enabled ?? DEFAULT_COMPACTION.enabled,
@@ -5643,16 +5952,16 @@ function readCompactionSettings() {
 }
 function readHideThinkingBlock(path) {
   try {
-    const parsed = JSON.parse((0, import_node_fs6.readFileSync)(path, "utf8"));
+    const parsed = JSON.parse((0, import_node_fs7.readFileSync)(path, "utf8"));
     return typeof parsed.hideThinkingBlock === "boolean" ? parsed.hideThinkingBlock : void 0;
   } catch {
     return void 0;
   }
 }
-function readThinkingSettings(workspace, agentDir2 = (0, import_node_path6.join)((0, import_node_os3.homedir)(), ".pi", "agent")) {
-  let hideThinkingBlock = readHideThinkingBlock((0, import_node_path6.join)(agentDir2, "settings.json")) ?? false;
+function readThinkingSettings(workspace, agentDir2 = (0, import_node_path7.join)((0, import_node_os4.homedir)(), ".pi", "agent")) {
+  let hideThinkingBlock = readHideThinkingBlock((0, import_node_path7.join)(agentDir2, "settings.json")) ?? false;
   if (workspace && getTrust(workspace, agentDir2).status === "trusted") {
-    hideThinkingBlock = readHideThinkingBlock((0, import_node_path6.join)(workspace, ".pi", "settings.json")) ?? hideThinkingBlock;
+    hideThinkingBlock = readHideThinkingBlock((0, import_node_path7.join)(workspace, ".pi", "settings.json")) ?? hideThinkingBlock;
   }
   return { hideThinkingBlock };
 }
@@ -5685,21 +5994,21 @@ function normalizePromptTemplates(value) {
   return out;
 }
 function userConfigDir(platform = process.platform) {
-  const home = (0, import_node_os3.homedir)();
+  const home = (0, import_node_os4.homedir)();
   switch (platform) {
     case "win32": {
       const windowsHome = process.env.USERPROFILE ?? home;
-      return process.env.APPDATA ? import_node_path6.win32.join(process.env.APPDATA, "pi-webview") : import_node_path6.win32.join(windowsHome, "AppData", "Roaming", "pi-webview");
+      return process.env.APPDATA ? import_node_path7.win32.join(process.env.APPDATA, "pi-webview") : import_node_path7.win32.join(windowsHome, "AppData", "Roaming", "pi-webview");
     }
     case "darwin":
-      return import_node_path6.posix.join(
+      return import_node_path7.posix.join(
         process.env.HOME ?? home,
         "Library",
         "Application Support",
         "pi-webview"
       );
     default:
-      return process.env.XDG_CONFIG_HOME ? import_node_path6.posix.join(process.env.XDG_CONFIG_HOME, "pi-webview") : import_node_path6.posix.join(process.env.HOME ?? home, ".config", "pi-webview");
+      return process.env.XDG_CONFIG_HOME ? import_node_path7.posix.join(process.env.XDG_CONFIG_HOME, "pi-webview") : import_node_path7.posix.join(process.env.HOME ?? home, ".config", "pi-webview");
   }
 }
 var ConfigStore = class {
@@ -5710,7 +6019,7 @@ var ConfigStore = class {
     this.config = this.read();
   }
   configPath() {
-    return (0, import_node_path6.join)(this.dir, "config.json");
+    return (0, import_node_path7.join)(this.dir, "config.json");
   }
   normalize(config) {
     return {
@@ -5727,7 +6036,7 @@ var ConfigStore = class {
   }
   read() {
     try {
-      const raw = (0, import_node_fs6.readFileSync)(this.configPath(), "utf-8");
+      const raw = (0, import_node_fs7.readFileSync)(this.configPath(), "utf-8");
       const parsed = JSON.parse(raw);
       delete parsed.hiddenWorkspaces;
       return this.normalize({ ...DEFAULT_CONFIG, ...parsed });
@@ -5744,10 +6053,10 @@ var ConfigStore = class {
     return this.get();
   }
   write() {
-    (0, import_node_fs6.mkdirSync)(this.dir, { recursive: true });
+    (0, import_node_fs7.mkdirSync)(this.dir, { recursive: true });
     const tmp = this.configPath() + ".tmp";
-    (0, import_node_fs6.writeFileSync)(tmp, JSON.stringify(this.config, null, 2) + "\n");
-    (0, import_node_fs6.renameSync)(tmp, this.configPath());
+    (0, import_node_fs7.writeFileSync)(tmp, JSON.stringify(this.config, null, 2) + "\n");
+    (0, import_node_fs7.renameSync)(tmp, this.configPath());
   }
 };
 
@@ -5884,204 +6193,6 @@ function appendDelta(stream, event) {
     return;
   }
   stream.push({ type: "message_update", assistantMessageEvent: { ...delta } });
-}
-
-// src/bridge/history.ts
-var import_node_fs7 = require("node:fs");
-var import_node_path7 = require("node:path");
-var import_node_os4 = require("node:os");
-var import_node_url = require("node:url");
-var PI_PACKAGE = "@earendil-works/pi-coding-agent";
-function packageRootAt(dir) {
-  try {
-    const pkg = (0, import_node_path7.join)(dir, "package.json");
-    if (!(0, import_node_fs7.existsSync)(pkg)) return null;
-    const parsed = JSON.parse((0, import_node_fs7.readFileSync)(pkg, "utf8"));
-    return parsed.name === PI_PACKAGE ? dir : null;
-  } catch {
-    return null;
-  }
-}
-function packageRootFromBin(binPath) {
-  try {
-    const real = (0, import_node_fs7.realpathSync)(binPath);
-    let dir = (0, import_node_path7.dirname)(real);
-    for (let i = 0; i < 8; i++) {
-      const root = packageRootAt(dir);
-      if (root) return root;
-      const parent = (0, import_node_path7.dirname)(dir);
-      if (parent === dir) break;
-      dir = parent;
-    }
-  } catch {
-  }
-  try {
-    const shim = (0, import_node_fs7.readFileSync)(binPath, "utf8");
-    const match = shim.match(/["']([^"']*node_modules[\\/]@earendil-works[\\/]pi-coding-agent[\\/][^"']+)["']/);
-    if (match?.[1]) {
-      let dir = (0, import_node_path7.dirname)(match[1]);
-      for (let i = 0; i < 6; i++) {
-        const root = packageRootAt(dir);
-        if (root) return root;
-        const parent = (0, import_node_path7.dirname)(dir);
-        if (parent === dir) break;
-        dir = parent;
-      }
-    }
-  } catch {
-  }
-  return null;
-}
-function findPiPackageRoot() {
-  const piPath = resolvePi().path;
-  if (piPath) {
-    const fromBin = packageRootFromBin(piPath);
-    if (fromBin) return fromBin;
-  }
-  const home = (0, import_node_os4.homedir)();
-  const candidates = [
-    (0, import_node_path7.join)(home, ".npm-global", "lib", "node_modules", "@earendil-works", "pi-coding-agent"),
-    (0, import_node_path7.join)(home, ".local", "lib", "node_modules", "@earendil-works", "pi-coding-agent"),
-    (0, import_node_path7.join)(home, "node_modules", "@earendil-works", "pi-coding-agent"),
-    "/usr/local/lib/node_modules/@earendil-works/pi-coding-agent",
-    "/usr/lib/node_modules/@earendil-works/pi-coding-agent"
-  ];
-  for (const candidate of candidates) {
-    const root = packageRootAt(candidate);
-    if (root) return root;
-  }
-  return null;
-}
-var sdkPromise = null;
-async function getPiSdk() {
-  if (!sdkPromise) {
-    sdkPromise = (async () => {
-      const root = findPiPackageRoot();
-      if (!root) return null;
-      try {
-        const mod = await import((0, import_node_url.pathToFileURL)((0, import_node_path7.join)(root, "dist", "index.js")).href);
-        if (typeof mod.SessionManager?.open === "function") return mod;
-      } catch {
-      }
-      return null;
-    })();
-  }
-  return sdkPromise;
-}
-var historyCache = /* @__PURE__ */ new Map();
-var HISTORY_CACHE_LIMIT = 6;
-function fileSignature(path) {
-  try {
-    const st = (0, import_node_fs7.statSync)(path);
-    if (!st.isFile()) return null;
-    return `${st.mtimeMs}:${st.size}`;
-  } catch {
-    return null;
-  }
-}
-async function loadHistory(path) {
-  const signature = fileSignature(path);
-  if (!signature) return null;
-  const cached = historyCache.get(path);
-  if (cached && cached.signature === signature) {
-    historyCache.delete(path);
-    historyCache.set(path, cached);
-    return cached;
-  }
-  const sdk = await getPiSdk();
-  if (!sdk) return null;
-  try {
-    const manager = sdk.SessionManager.open(path);
-    const context = manager.buildSessionContext();
-    const messages = Array.isArray(context.messages) ? context.messages : [];
-    const entries = manager.getEntries().map((entry2) => compactHistoryEntry(entry2));
-    let entryIds = [];
-    try {
-      const projection = manager.buildSessionProjection?.();
-      if (Array.isArray(projection?.entries)) {
-        for (const projected of projection.entries) {
-          const id = typeof projected?.sourceEntry?.id === "string" ? projected.sourceEntry.id : void 0;
-          const count = Array.isArray(projected?.messages) ? projected.messages.length : 0;
-          for (let index = 0; index < count; index += 1) entryIds.push(id);
-        }
-      }
-    } catch {
-      entryIds = [];
-    }
-    if (entryIds.length !== messages.length) entryIds = [];
-    const entry = {
-      signature,
-      messages,
-      entries,
-      leafId: manager.getLeafId(),
-      entryIds
-    };
-    historyCache.delete(path);
-    historyCache.set(path, entry);
-    while (historyCache.size > HISTORY_CACHE_LIMIT) {
-      const oldest = historyCache.keys().next().value;
-      if (oldest === void 0) break;
-      historyCache.delete(oldest);
-    }
-    return entry;
-  } catch {
-    return null;
-  }
-}
-function userMessageText(message) {
-  const content = message?.content;
-  if (typeof content === "string") return content;
-  if (Array.isArray(content)) {
-    return content.map((block) => {
-      const value = block;
-      return typeof value.text === "string" && value.type === "text" ? value.text : "";
-    }).filter(Boolean).join(" ");
-  }
-  return "";
-}
-async function readSessionUserMessages(path) {
-  if (!path || !path.endsWith(".jsonl")) return null;
-  const history = await loadHistory(path);
-  if (!history) return null;
-  const items = [];
-  history.messages.forEach((message, index) => {
-    if (message?.role !== "user") return;
-    const text = userMessageText(message).replace(/\s+/g, " ").trim().slice(0, 300);
-    const entryId = history.entryIds[index];
-    items.push({ index, text, ...entryId ? { entryId } : {} });
-  });
-  return {
-    signature: history.signature,
-    total: history.messages.length,
-    items
-  };
-}
-async function findSessionEntryIndex(path, entryId) {
-  if (!path || !path.endsWith(".jsonl") || !entryId) return null;
-  const history = await loadHistory(path);
-  if (!history) return null;
-  const index = history.entryIds.indexOf(entryId);
-  if (index < 0) return null;
-  return { index, total: history.messages.length, signature: history.signature };
-}
-async function readSessionHistoryWindow(path, opts = {}) {
-  if (!path || !path.endsWith(".jsonl")) return null;
-  const history = await loadHistory(path);
-  if (!history) return null;
-  const total = history.messages.length;
-  const limit = Math.min(1e3, Math.max(1, Math.round(opts.limit ?? 120)));
-  const before = Math.max(0, Math.round(opts.before ?? 0));
-  const end = Math.max(0, total - before);
-  const start = Math.max(0, end - limit);
-  return {
-    messages: history.messages.slice(start, end),
-    entries: history.entries,
-    leafId: history.leafId,
-    total,
-    start,
-    end,
-    signature: history.signature
-  };
 }
 
 // src/bridge/workspace-files.ts
@@ -8426,6 +8537,79 @@ function main() {
         }
       });
     };
+    const handleForkClone = async (payload) => {
+      const command = payload.type === "clone" ? "clone" : "fork";
+      const responseId = payload.id ?? "";
+      const host = activeHost;
+      try {
+        const sourcePath = host.sessionPath;
+        if (!sourcePath) {
+          throw new Error(
+            "This session has not been saved yet. Send a message before cloning or forking it."
+          );
+        }
+        const result = command === "clone" ? await forkSessionAt(sourcePath, { position: "at" }) : await forkSessionAt(sourcePath, {
+          entryId: String(payload.entryId ?? ""),
+          position: "before"
+        });
+        if (result.cancelled || !result.path) {
+          deliver({
+            channel: "rpc",
+            payload: {
+              type: "response",
+              command,
+              id: responseId,
+              success: true,
+              data: {
+                cancelled: true,
+                ...result.text !== void 0 ? { text: result.text } : {}
+              }
+            }
+          });
+          return;
+        }
+        let cwd = host.workspaceDir;
+        try {
+          cwd = getSessionInfo(result.path).cwd ?? cwd;
+        } catch {
+        }
+        const target = findHost(result.path) ?? createSessionHost({
+          cwd,
+          sessionPath: result.path,
+          flags: host.cliFlags,
+          remoteRetained: remote
+        });
+        bindHost(target);
+        const live = target.live.snapshot();
+        deliver({
+          channel: "rpc",
+          payload: {
+            type: "response",
+            command,
+            id: responseId,
+            success: true,
+            data: {
+              cancelled: false,
+              ...result.text !== void 0 ? { text: result.text } : {}
+            },
+            ...live.length > 0 ? { reattached: true } : {}
+          }
+        });
+        for (const event of target.extensionUiState.events())
+          deliver({ channel: "rpc", payload: event });
+      } catch (err) {
+        deliver({
+          channel: "rpc",
+          payload: {
+            type: "response",
+            command,
+            id: responseId,
+            success: false,
+            error: err instanceof Error ? err.message : String(err)
+          }
+        });
+      }
+    };
     const stageCliFlags = (host, next, requestedPath) => {
       const sessionPath = requestedPath ?? host.sessionPath;
       if (sessionPath) writeSessionCliFlags(sessionPath, next);
@@ -9062,6 +9246,11 @@ function main() {
         }
         if (payload.type === "new_session") {
           handleNewSession(payload);
+          return;
+        }
+        if (payload.type === "fork" || payload.type === "clone") {
+          const forkPayload = frame.payload;
+          void handleForkClone(forkPayload);
           return;
         }
         activeHost.pi.send(frame.payload);

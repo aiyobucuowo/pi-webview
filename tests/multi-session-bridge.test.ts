@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import test from "node:test";
@@ -159,5 +159,86 @@ test(
     await second.rpc({ type: "finish" });
     await delay(60);
     assert.ok(a.events.some((e) => e.type === "agent_settled"));
+
+    // fork/clone run on an isolated snapshot and bind a new host; the source
+    // session's running host is never aborted or replaced.
+    const forkSource = join(home, "fork-source.jsonl");
+    writeFileSync(
+      forkSource,
+      [
+        {
+          type: "session",
+          version: 3,
+          id: "fork-source-session",
+          timestamp: "2026-01-01T00:00:00.000Z",
+          cwd: home,
+        },
+        {
+          type: "message",
+          id: "u1",
+          parentId: null,
+          timestamp: "2026-01-01T00:00:01.000Z",
+          message: { role: "user", content: [{ type: "text", text: "first" }] },
+        },
+        {
+          type: "message",
+          id: "a1",
+          parentId: "u1",
+          timestamp: "2026-01-01T00:00:02.000Z",
+          message: { role: "assistant", content: [{ type: "text", text: "reply" }] },
+        },
+        {
+          type: "message",
+          id: "u2",
+          parentId: "a1",
+          timestamp: "2026-01-01T00:00:03.000Z",
+          message: { role: "user", content: [{ type: "text", text: "second" }] },
+        },
+      ]
+        .map((entry) => JSON.stringify(entry))
+        .join("\n") + "\n",
+    );
+    const forked = await connectLocal({ session: forkSource });
+    const sourceState = (await forked.rpc({ type: "get_state" })).data as {
+      pid: number;
+      sessionFile: string;
+    };
+    await forked.rpc({ type: "prompt" });
+    await delay(60);
+    const forkResponse = await forked.rpc({ type: "fork", entryId: "u2" });
+    assert.equal(forkResponse.success, true);
+    assert.equal((forkResponse.data as { text?: string }).text, "second");
+    const forkedState = (await forked.rpc({ type: "get_state" })).data as {
+      pid: number;
+      sessionFile: string;
+    };
+    assert.notEqual(forkedState.sessionFile, forkSource);
+    assert.notEqual(forkedState.pid, sourceState.pid);
+    const branchLines = readFileSync(forkedState.sessionFile, "utf8").trim().split("\n");
+    const branchHeader = JSON.parse(branchLines[0]!) as { parentSession?: string };
+    assert.equal(branchHeader.parentSession, forkSource);
+    assert.deepEqual(
+      branchLines.slice(1).map((line) => (JSON.parse(line) as { id: string }).id),
+      ["u1", "a1"],
+    );
+    const backToSource = await forked.rpc({
+      type: "switch_session",
+      sessionPath: forkSource,
+    });
+    assert.equal(backToSource.reattached, true);
+    const sourceAgain = (await forked.rpc({ type: "get_state" })).data as {
+      pid: number;
+      isStreaming: boolean;
+    };
+    assert.equal(sourceAgain.pid, sourceState.pid);
+    assert.equal(sourceAgain.isStreaming, true);
+    const cloneResponse = await forked.rpc({ type: "clone" });
+    assert.equal(cloneResponse.success, true);
+    const cloneState = (await forked.rpc({ type: "get_state" })).data as {
+      pid: number;
+      sessionFile: string;
+    };
+    assert.notEqual(cloneState.pid, sourceState.pid);
+    assert.notEqual(cloneState.sessionFile, forkSource);
   },
 );

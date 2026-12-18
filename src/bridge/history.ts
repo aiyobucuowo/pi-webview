@@ -4,23 +4,35 @@
 // loads in ~50ms this way, and the browser only receives a message window.
 
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { compactHistoryEntry } from "../ide/agent-stop.ts";
 import { resolvePi } from "./spawn.ts";
 
-interface PiSessionManagerLike {
+export interface PiSessionManagerLike {
   getEntries(): unknown[];
   getLeafId(): string | null;
   buildSessionContext(): { messages: unknown[] };
   buildSessionProjection?(): {
     entries?: Array<{ sourceEntry?: { id?: string }; messages?: unknown[] }>;
   };
+  getEntry?(id: string): unknown;
+  createBranchedSession?(leafId: string): string | undefined;
+  getCwd?(): string;
+  getSessionId?(): string;
+  getSessionFile?(): string | undefined;
 }
 
-interface PiSdk {
-  SessionManager: { open(path: string): PiSessionManagerLike };
+export interface PiSdk {
+  SessionManager: {
+    open(path: string, sessionDir?: string, cwdOverride?: string): PiSessionManagerLike;
+    create?(
+      cwd: string,
+      sessionDir?: string,
+      options?: { parentSession?: string; id?: string },
+    ): PiSessionManagerLike;
+  };
 }
 
 const PI_PACKAGE = "@earendil-works/pi-coding-agent";
@@ -76,6 +88,17 @@ function findPiPackageRoot(): string | null {
     const fromBin = packageRootFromBin(piPath);
     if (fromBin) return fromBin;
   }
+  // Fall back to every pi binary on PATH (the first hit may be a wrapper or
+  // test fixture that does not point into the package).
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+    if (!dir) continue;
+    for (const name of process.platform === "win32" ? ["pi.cmd", "pi.exe", "pi"] : ["pi"]) {
+      const candidate = join(dir, name);
+      if (!existsSync(candidate)) continue;
+      const root = packageRootFromBin(candidate);
+      if (root) return root;
+    }
+  }
   const home = homedir();
   const candidates = [
     join(home, ".npm-global", "lib", "node_modules", "@earendil-works", "pi-coding-agent"),
@@ -93,7 +116,7 @@ function findPiPackageRoot(): string | null {
 
 let sdkPromise: Promise<PiSdk | null> | null = null;
 
-async function getPiSdk(): Promise<PiSdk | null> {
+export async function loadPiSdk(): Promise<PiSdk | null> {
   if (!sdkPromise) {
     sdkPromise = (async () => {
       const root = findPiPackageRoot();
@@ -155,7 +178,7 @@ async function loadHistory(path: string): Promise<CachedHistory | null> {
     historyCache.set(path, cached);
     return cached;
   }
-  const sdk = await getPiSdk();
+  const sdk = await loadPiSdk();
   if (!sdk) return null;
   try {
     const manager = sdk.SessionManager.open(path);

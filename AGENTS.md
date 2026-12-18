@@ -98,6 +98,9 @@ Do not invent scripts that are not in `package.json`.
   `sessionRuntime` (`working`/`compacting`/`idle`) to all clients and includes
   `get_messages.live` for reattached views. Multiple sockets can view the same
   host; idle hosts are parked briefly and busy hosts stay alive without viewers.
+  `fork`/`clone` RPCs are intercepted too: `sessions.ts#forkSessionAt` runs pi's
+  own `SessionManager` on an isolated snapshot and binds a new host, so the
+  source session keeps running.
 - **Workspaces**: the sidebar shows an `openWorkspaces` whitelist. Opening a
   folder only adds it to the whitelist; per-group `＋` starts a new session in
   that workspace, `✕` closes it. The active workspace is the folder of the

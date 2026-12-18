@@ -4,8 +4,8 @@
 // {type:"session", id, cwd, name?}.
 
 import { constants as bufferConstants } from "node:buffer";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import {
   closeSync,
   fsyncSync,
@@ -19,6 +19,7 @@ import {
   writeFileSync,
   appendFileSync,
   existsSync,
+  mkdtempSync,
   unlinkSync,
   rmSync,
 } from "node:fs";
@@ -27,6 +28,7 @@ import type { SessionInfo, CliFlags, SessionSettings } from "../ide/protocol.ts"
 import { compactHistoryEntry } from "../ide/agent-stop.ts";
 import { samePath, isWindowsPath } from "../ide/paths.ts";
 import { createJsonlParser } from "./jsonl.ts";
+import { loadPiSdk, type PiSessionManagerLike } from "./history.ts";
 
 export function defaultSessionDir(): string {
   return join(homedir(), ".pi", "agent", "sessions");
@@ -415,6 +417,142 @@ export function forkSession(
   dir: string = defaultSessionDir(),
 ): { path: string } {
   return { path: writeSessionCopy(sourcePath, workspace, dir, "fork") };
+}
+export interface SessionForkResult {
+  path?: string;
+  cancelled: boolean;
+  text?: string;
+}
+
+function forkUserText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter(
+      (part): part is { type: "text"; text: string } =>
+        !!part &&
+        typeof part === "object" &&
+        (part as { type?: unknown }).type === "text" &&
+        typeof (part as { text?: unknown }).text === "string",
+    )
+    .map((part) => part.text)
+    .join("");
+}
+
+function writeEmptyForkHeader(
+  path: string,
+  sourcePath: string,
+  manager: PiSessionManagerLike,
+): void {
+  if (existsSync(path)) return;
+  const header = {
+    type: "session",
+    version: 3,
+    id: manager.getSessionId?.() ?? randomUUID(),
+    timestamp: new Date().toISOString(),
+    cwd: manager.getCwd?.() ?? process.cwd(),
+    parentSession: sourcePath,
+  };
+  writeFileSync(path, `${JSON.stringify(header)}\n`, { mode: 0o600 });
+}
+
+function rewriteForkParent(path: string, sourcePath: string): void {
+  if (!existsSync(path)) return;
+  const content = readFileSync(path, "utf8");
+  const newline = content.indexOf("\n");
+  const first = newline >= 0 ? content.slice(0, newline) : content;
+  let header: Record<string, unknown>;
+  try {
+    header = JSON.parse(first) as Record<string, unknown>;
+  } catch {
+    return;
+  }
+  if (header.type !== "session") return;
+  header.parentSession = sourcePath;
+  const rest = newline >= 0 ? content.slice(newline + 1) : "";
+  writeFileSync(path, `${JSON.stringify(header)}\n${rest}`);
+}
+
+/**
+ * Fork/clone through pi's own SessionManager on an isolated snapshot of the
+ * source file. The running source pi process is never contacted or restarted.
+ * `position: "at"` clones the current leaf; `"before"` forks before a user
+ * message entry (pi's /fork semantics).
+ */
+export async function forkSessionAt(
+  sourcePath: string,
+  options: { entryId?: string; position?: "before" | "at" } = {},
+): Promise<SessionForkResult> {
+  if (!existsSync(sourcePath)) {
+    throw new Error(
+      "This session has not been saved yet. Send a message before cloning or forking it.",
+    );
+  }
+  const sdk = await loadPiSdk();
+  if (!sdk) throw new Error("pi SDK unavailable for forking");
+  // Copy only complete JSONL lines so a concurrent append cannot leave a
+  // partial last line in the isolated snapshot.
+  const raw = readFileSync(sourcePath, "utf8");
+  const lines = raw.split("\n");
+  if (!raw.endsWith("\n")) lines.pop();
+  const snapshot = lines.filter((line) => line.trim()).join("\n") + "\n";
+  if (!snapshot) throw new Error("invalid source session (empty)");
+  const tempDir = mkdtempSync(join(tmpdir(), "pi-webview-fork-"));
+  const tempPath = join(tempDir, "source.jsonl");
+  try {
+    writeFileSync(tempPath, snapshot, { mode: 0o600 });
+    const sessionDir = dirname(sourcePath);
+    const manager = sdk.SessionManager.open(tempPath, sessionDir);
+    let targetLeafId: string | undefined;
+    let selectedText: string | undefined;
+    if (options.position === "at") {
+      targetLeafId = manager.getLeafId() ?? undefined;
+      if (!targetLeafId) {
+        throw new Error("Cannot clone session: no current entry selected");
+      }
+    } else {
+      const entryId = options.entryId ?? "";
+      const entry = manager.getEntry?.(entryId) as
+        | {
+            type?: string;
+            parentId?: string;
+            message?: { role?: string; content?: unknown };
+          }
+        | undefined;
+      if (!entry || entry.type !== "message" || entry.message?.role !== "user") {
+        throw new Error("Invalid entry ID for forking");
+      }
+      targetLeafId = entry.parentId;
+      selectedText = forkUserText(entry.message.content);
+    }
+
+    let newPath: string | undefined;
+    if (!targetLeafId) {
+      const create = sdk.SessionManager.create;
+      if (!create) throw new Error("pi SessionManager.create unavailable");
+      const created = create(
+        manager.getCwd?.() ?? process.cwd(),
+        sessionDir,
+        { parentSession: sourcePath },
+      );
+      newPath = created.getSessionFile?.();
+      if (!newPath) throw new Error("Failed to create forked session");
+      writeEmptyForkHeader(newPath, sourcePath, created);
+    } else {
+      newPath = manager.createBranchedSession?.(targetLeafId);
+      if (!newPath) throw new Error("Failed to create forked session");
+      rewriteForkParent(newPath, sourcePath);
+      writeEmptyForkHeader(newPath, sourcePath, manager);
+    }
+    infoCache.delete(newPath);
+    return {
+      path: newPath,
+      cancelled: false,
+      ...(selectedText !== undefined ? { text: selectedText } : {}),
+    };
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
 }
 
 // Move of a session into another workspace: the conversation is copied with

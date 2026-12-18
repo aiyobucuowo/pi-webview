@@ -3,7 +3,7 @@
 // src/bridge/piw.ts
 import { spawn as spawn2 } from "node:child_process";
 import { existsSync as existsSync2, readFileSync as readFileSync4 } from "node:fs";
-import { dirname as dirname3, join as join4 } from "node:path";
+import { dirname as dirname4, join as join4 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { networkInterfaces } from "node:os";
@@ -123,8 +123,8 @@ async function healthCheck(port, token, timeoutMs = 1500) {
 
 // src/bridge/sessions.ts
 import { constants as bufferConstants } from "node:buffer";
-import { homedir as homedir2 } from "node:os";
-import { join as join3 } from "node:path";
+import { homedir as homedir2, tmpdir } from "node:os";
+import { dirname as dirname3, join as join3 } from "node:path";
 import {
   closeSync,
   fsyncSync,
@@ -138,6 +138,7 @@ import {
   writeFileSync as writeFileSync2,
   appendFileSync,
   existsSync,
+  mkdtempSync,
   unlinkSync,
   rmSync as rmSync2
 } from "node:fs";
@@ -518,7 +519,7 @@ function restartTokenFromEnvironment(value2) {
 // src/bridge/piw.ts
 var restartTokenValue = process.env[RESTART_TOKEN_ENV];
 delete process.env[RESTART_TOKEN_ENV];
-var root = join4(dirname3(fileURLToPath(import.meta.url)), "..");
+var root = join4(dirname4(fileURLToPath(import.meta.url)), "..");
 var bridgeJs = join4(root, "dist", "bridge.cjs");
 var webDir = join4(root, "dist", "web");
 var piwVersion = (() => {
