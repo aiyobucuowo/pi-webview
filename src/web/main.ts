@@ -3438,8 +3438,10 @@ async function loadOlderHistory(): Promise<void> {
 async function loadHistory(): Promise<boolean> {
   const epoch = sessionEpoch;
   if (startupRpcBlocked) return false;
-  // a session switch/restart: no stale "waiting" state from the previous session
+  // a session switch/restart: drop the previous view's live streaming state
+  // (its background host keeps running independently in the bridge).
   disarmWaitingResponse();
+  resetLivePresentation(false);
   // Large sessions can take longer to serialize over RPC. Keep the overlay up
   // for the request instead of showing a blank conversation after 30 seconds.
   if (sessionLoading) {
@@ -3545,6 +3547,10 @@ async function loadHistory(): Promise<boolean> {
       }),
     );
     }
+  } finally {
+    // A partial/failed history load must never leave the RPC event filter
+    // active (that would freeze all live rendering for the next events).
+    restoringRemote = false;
   }
   void fetchSessionStats(); // context gauge after every session change
   void fetchBalance(); // real provider balance (after currentModel is known)
@@ -7398,16 +7404,31 @@ function renderIdeEvent(evt: IdeEvent): void {
 
 // --- history (after session switch / at first load) ------------------------
 
-// Drop detached DOM references and timers before restoring the live tail.
-function resetRemotePresentation(): void {
-  closeInlineDialog();
+// Drop detached DOM references and timers before restoring the live tail or
+// rendering another session. A background session keeps streaming inside its
+// bridge host; the view must never reuse a bubble/stream from the old one.
+function resetLivePresentation(closeDialogs: boolean): void {
+  if (closeDialogs) closeInlineDialog();
   if (compaction.isCompacting()) finishCompaction(false);
   breakInternalActivityChain();
   currentMsg = currentText = thinkingSlot = null;
   assistantStreamPrepared = false;
+  if (markdownRenderTimer !== null) {
+    clearTimeout(markdownRenderTimer);
+    markdownRenderTimer = null;
+  }
+  markdownAccum = "";
+  toolsEl = null;
+  toolsPre = null;
+  toolsText = "";
+  pendingAssistantTimestamp = 0;
   Object.assign(stream, emptyStream());
   setComposerActivity("connection_closed");
   steeringUi?.clear();
+}
+
+function resetRemotePresentation(): void {
+  resetLivePresentation(true);
 }
 
 // faithful history: text, thinking and CARDS of the used tools (like the live view)
