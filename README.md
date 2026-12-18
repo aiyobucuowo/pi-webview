@@ -31,7 +31,8 @@ This fork is trimmed down to the browser use case and restyled:
   `session-sidebar.ts`, `chat-search.ts`, `sidebar-search.ts`, `speech-ui.ts`,
   `settings-dialog.ts`, `preferences-ui.ts`, `session-actions.ts`,
   `history-window.ts`, `history-controller.ts`, `user-rail-controller.ts`,
-  `composer-commands.ts`,
+  `composer-commands.ts`, `session-tree-viewer.ts`,
+  `session-command-actions.ts`,
   `child-session-bar.ts`,
   `child-session-viewer.ts`, `message-timestamps.ts`, `file-panel.ts`,
   `file-tabs.ts`, `templates.ts`.

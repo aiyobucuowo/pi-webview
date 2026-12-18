@@ -118,6 +118,11 @@ import {
   showCommandListModal,
   type ComposerCommandsController,
 } from "./composer-commands.ts";
+import { openSessionTreeViewer } from "./session-tree-viewer.ts";
+import {
+  createSessionCommandActions,
+  type SessionCommandActions,
+} from "./session-command-actions.ts";
 import {
   createHistoryPrefetch,
   historyWindowKey,
@@ -303,7 +308,6 @@ import {
   writeArgumentContent,
 } from "./tool-arguments.ts";
 import {
-  forkIcon,
   relationsIcon,
   treeIcon,
   trustIcon,
@@ -9822,23 +9826,6 @@ async function runSessionMutation(
   }
 }
 
-interface SessionTreeNode {
-  entry?: {
-    id?: string;
-    parentId?: string | null;
-    type?: string;
-    timestamp?: string;
-    message?: { role?: string; content?: unknown; toolName?: string };
-    summary?: string;
-    provider?: string;
-    modelId?: string;
-    thinkingLevel?: string;
-    customType?: string;
-  };
-  children?: SessionTreeNode[];
-  label?: string;
-}
-
 let treeGotoPending: { resolve: (ok: boolean) => void; timer: number } | null = null;
 
 async function navigateTreeTo(entryId: string): Promise<boolean> {
@@ -9879,338 +9866,32 @@ async function navigateTreeTo(entryId: string): Promise<boolean> {
   return true;
 }
 
-function treeEntryPreview(entry: NonNullable<SessionTreeNode["entry"]>): {
-  badge: string;
-  text: string;
-} {
-  const type = entry.type ?? "entry";
-  if (type === "message") {
-    const role = entry.message?.role ?? "message";
-    let raw = "";
-    try {
-      raw = contentToText(entry.message?.content ?? "");
-    } catch {
-      raw = "";
-    }
-    const text = raw.replace(/\s+/g, " ").trim();
-    return { badge: role, text: text.slice(0, 150) };
-  }
-  if (type === "compaction") {
-    return { badge: type, text: String(entry.summary ?? "").replace(/\s+/g, " ").slice(0, 150) };
-  }
-  if (type === "model_change") {
-    return { badge: type, text: [entry.provider, entry.modelId].filter(Boolean).join(" / ") };
-  }
-  if (type === "thinking_level_change") {
-    return { badge: type, text: String(entry.thinkingLevel ?? "") };
-  }
-  if (type === "custom" || type === "custom_message") {
-    return { badge: entry.customType ?? type, text: "" };
-  }
-  return { badge: type, text: "" };
-}
-
 async function openTreeViewer(): Promise<void> {
-  const res = await rpcRequest(rpc.getTree(), undefined, 15000);
-  if (!res.success) {
-    appendSystemBox("error", String(res.error ?? t("sessionSwitchUnknownError")));
-    return;
-  }
-  const data = res.data as { tree?: SessionTreeNode[]; leafId?: string | null } | undefined;
-  const roots = Array.isArray(data?.tree) ? data.tree : [];
-  if (roots.length === 0) {
-    appendSystemBox("info", t("treeEmpty"));
-    return;
-  }
-  const parentById = new Map<string, string | null>();
-  const collect = (nodes: SessionTreeNode[]): void => {
-    for (const node of nodes) {
-      const id = node.entry?.id;
-      if (id) parentById.set(id, node.entry?.parentId ?? null);
-      if (node.children?.length) collect(node.children);
-    }
-  };
-  collect(roots);
-  const active = new Set<string>();
-  let cursor = typeof data?.leafId === "string" ? data.leafId : null;
-  while (cursor && !active.has(cursor)) {
-    active.add(cursor);
-    cursor = parentById.get(cursor) ?? null;
-  }
-  const leafId = typeof data?.leafId === "string" ? data.leafId : "";
-
-  const backdrop = document.createElement("div");
-  backdrop.className = "modal-backdrop";
-  const card = document.createElement("div");
-  card.className = "modal tree-dialog";
-  const head = document.createElement("div");
-  head.className = "modal-head";
-  const title = document.createElement("span");
-  title.className = "modal-title";
-  title.textContent = t("treeViewerTitle");
-  const closeBtn = document.createElement("button");
-  closeBtn.type = "button";
-  closeBtn.className = "icon-btn";
-  closeBtn.textContent = "✕";
-  closeBtn.title = t("close");
-  head.append(title, closeBtn);
-  const note = document.createElement("div");
-  note.className = "settings-note tree-note";
-  note.textContent = t("treeViewerNote");
-  const list = document.createElement("div");
-  list.className = "tree-list";
-  const close = (): void => {
-    backdrop.remove();
-    document.removeEventListener("keydown", onKey, true);
-  };
-  const onKey = (event: KeyboardEvent): void => {
-    if (event.key === "Escape") {
-      event.stopPropagation();
-      close();
-    }
-  };
-  closeBtn.addEventListener("click", close);
-  backdrop.addEventListener("click", (event) => {
-    if (event.target === backdrop) close();
-  });
-  document.addEventListener("keydown", onKey, true);
-  card.append(head, note, list);
-  backdrop.appendChild(card);
-  document.body.appendChild(backdrop);
-
-  const MAX_TREE_INDENT = 8;
-  let leafRow: HTMLElement | null = null;
-  const walk = (nodes: SessionTreeNode[], indent: number): void => {
-    for (const node of nodes) {
-      const entry = node.entry ?? {};
-      const id = entry.id ?? "";
-      const isActive = !!id && active.has(id);
-      const isLeaf = !!id && id === leafId;
-      const preview = treeEntryPreview(entry);
-      const row = document.createElement("div");
-      row.className = "tree-row";
-      row.classList.toggle("active", isActive);
-      row.classList.toggle("leaf", isLeaf);
-      row.dataset.depth = String(indent);
-      row.style.paddingLeft = `${8 + Math.min(MAX_TREE_INDENT, indent) * 14}px`;
-      if (isLeaf) leafRow = row;
-      const main = document.createElement("button");
-      main.type = "button";
-      main.className = "tree-row-main";
-      main.title = id;
-      const marker = document.createElement("span");
-      marker.className = "tree-row-marker";
-      marker.textContent = isLeaf ? "◉" : isActive ? "●" : "○";
-      main.appendChild(marker);
-      if (node.label) {
-        const label = document.createElement("span");
-        label.className = "tree-row-label";
-        label.textContent = node.label;
-        main.appendChild(label);
-      }
-      const badge = document.createElement("span");
-      badge.className = "tree-row-badge";
-      badge.textContent = preview.badge;
-      const text = document.createElement("span");
-      text.className = "tree-row-text";
-      text.textContent = preview.text;
-      main.append(badge, text);
-      main.addEventListener("click", () => {
-        close();
-        void navigateTreeTo(id);
-      });
-      row.appendChild(main);
-      if ((node.children?.length ?? 0) > 1) {
-        const branch = document.createElement("span");
-        branch.className = "tree-row-branch";
-        branch.textContent = `⑂${node.children!.length}`;
-        branch.title = `${node.children!.length} branches`;
-        main.appendChild(branch);
-      }
-      if (preview.badge === "user" && id) {
-        const fork = document.createElement("button");
-        fork.type = "button";
-        fork.className = "tree-row-fork";
-        fork.innerHTML = forkIcon();
-        fork.title = t("forkHere");
-        fork.setAttribute("aria-label", fork.title);
-        fork.addEventListener("click", (event) => {
-          event.stopPropagation();
-          close();
-          forkFromEntry(id);
-        });
-        row.appendChild(fork);
-      }
-      list.appendChild(row);
-      if (node.children?.length) {
-        // a linear chain does not indent: only real branch points add a level
-        const nextIndent = node.children.length > 1 ? indent + 1 : indent;
-        walk(node.children, nextIndent);
-      }
-    }
-  };
-  walk(roots, 0);
-  requestAnimationFrame(() => {
-    if (leafRow) leafRow.scrollIntoView({ block: "center" });
+  await openSessionTreeViewer({
+    request: (command, timeoutMs) => rpcRequest(command, undefined, timeoutMs),
+    appendSystemBox,
+    contentToText,
+    navigateTreeTo,
+    forkEntry: forkFromEntry,
   });
 }
+
+let sessionCommandActions: SessionCommandActions | null = null;
 
 async function showSessionInfo(): Promise<void> {
-  const res = await rpcRequest(rpc.getSessionStats(), undefined, 8000);
-  if (!res.success) {
-    appendSystemBox("error", String(res.error ?? t("sessionSwitchUnknownError")));
-    return;
-  }
-  const d = res.data as
-    | {
-        sessionFile?: string;
-        totalMessages?: number;
-        userMessages?: number;
-        assistantMessages?: number;
-        toolCalls?: number;
-        tokens?: {
-          input?: number;
-          output?: number;
-          cacheRead?: number;
-          cacheWrite?: number;
-          total?: number;
-        };
-        cost?: number;
-        contextUsage?: {
-          tokens?: number | null;
-          contextWindow?: number;
-          percent?: number | null;
-        };
-      }
-    | undefined;
-  const tokens = d?.tokens ?? {};
-  const lines = [
-    t("sessionInfoTitle"),
-    d?.sessionFile ?? "",
-    `messages: ${d?.totalMessages ?? 0} (user ${d?.userMessages ?? 0} · assistant ${d?.assistantMessages ?? 0} · tools ${d?.toolCalls ?? 0})`,
-    `tokens: in ${tokens.input ?? 0} · out ${tokens.output ?? 0} · cache read ${tokens.cacheRead ?? 0} · write ${tokens.cacheWrite ?? 0} · total ${tokens.total ?? 0}`,
-    `cost: $${typeof d?.cost === "number" ? d.cost.toFixed(4) : 0}`,
-  ];
-  if (d?.contextUsage && d.contextUsage.contextWindow) {
-    const pct = d.contextUsage.percent;
-    lines.push(
-      `context: ${d.contextUsage.tokens ?? "?"}/${d.contextUsage.contextWindow}${pct != null ? ` (${pct}%)` : ""}`,
-    );
-  }
-  appendSystemBox("info", lines.filter(Boolean).join("\n"));
+  await sessionCommandActions?.showSessionInfo();
 }
-
 async function copyLastAssistantMessage(): Promise<void> {
-  const res = await rpcRequest(rpc.getLastAssistantText(), undefined, 8000);
-  const text = (res.data as { text?: unknown } | undefined)?.text;
-  if (!res.success || typeof text !== "string" || !text) {
-    appendSystemBox("warn", t("noAssistantMessage"));
-    return;
-  }
-  let ok = false;
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      ok = true;
-    }
-  } catch {
-    ok = false;
-  }
-  if (!ok) ok = copyWithSelection(text);
-  if (!ok) {
-    appendSystemBox("error", t("copyLinkFailed"));
-    return;
-  }
-  addStatusLine(t("copiedLastAssistant"));
+  await sessionCommandActions?.copyLastAssistantMessage();
 }
-
 async function exportSession(arg: string): Promise<void> {
-  const res = await rpcRequest(rpc.exportHtml(arg || undefined), undefined, 30000);
-  if (!res.success) {
-    appendSystemBox("error", String(res.error ?? t("sessionSwitchUnknownError")));
-    return;
-  }
-  const path = (res.data as { path?: unknown } | undefined)?.path;
-  addStatusLine(tpl(t("exportDone"), { path: String(path ?? "?") }));
+  await sessionCommandActions?.exportSession(arg);
 }
-
 async function runModelCommand(arg: string): Promise<void> {
-  if (!arg) {
-    els.btnModel.click();
-    return;
-  }
-  const res = await rpcRequest(rpc.getAvailableModels(), undefined, 8000);
-  const models =
-    (
-      res.data as
-        | { models?: Array<{ provider?: string; id?: string; name?: string }> }
-        | undefined
-    )?.models ?? [];
-  const q = arg.toLowerCase();
-  let match = models.find(
-    (m) => typeof m.provider === "string" && typeof m.id === "string" && `${m.provider}/${m.id}`.toLowerCase() === q,
-  );
-  if (!match) {
-    match = models.find((m) => typeof m.id === "string" && m.id.toLowerCase() === q);
-  }
-  if (!match) {
-    const matches = models.filter(
-      (m) =>
-        typeof m.provider === "string" &&
-        typeof m.id === "string" &&
-        (`${m.provider}/${m.id}`.toLowerCase().includes(q) ||
-          (m.name ?? "").toLowerCase().includes(q)),
-    );
-    if (matches.length === 1) match = matches[0];
-    else if (matches.length > 1) {
-      appendSystemBox(
-        "warn",
-        tpl(t("modelAmbiguous"), {
-          query: arg,
-          matches: matches
-            .slice(0, 6)
-            .map((m) => `${m.provider}/${m.id}`)
-            .join(", "),
-        }),
-      );
-      return;
-    }
-  }
-  if (!match || typeof match.provider !== "string" || typeof match.id !== "string") {
-    appendSystemBox("warn", tpl(t("modelNotFound"), { query: arg }));
-    return;
-  }
-  const setRes = await rpcRequest(rpc.setModel(match.provider, match.id));
-  if (!setRes.success) {
-    appendSystemBox("error", String(setRes.error ?? t("sessionSwitchUnknownError")));
-    return;
-  }
-  const state = await rpcRequest(rpc.getState());
-  if (state.success) applySessionState(state.data);
-  addStatusLine(tpl(t("modelSet"), { model: `${match.provider}/${match.id}` }));
+  await sessionCommandActions?.runModelCommand(arg);
 }
-
 async function runThinkingCommand(arg: string): Promise<void> {
-  if (!arg) {
-    els.btnThinking.click();
-    return;
-  }
-  const levelsRes = await rpcRequest(rpc.getAvailableThinkingLevels(), undefined, 8000);
-  const levels =
-    (levelsRes.data as { levels?: string[] } | undefined)?.levels ?? [];
-  const level = arg.toLowerCase();
-  if (levels.length > 0 && !levels.includes(level)) {
-    appendSystemBox("warn", tpl(t("thinkingLevelInvalid"), { levels: levels.join(", ") }));
-    return;
-  }
-  const res = await rpcRequest(rpc.setThinkingLevel(level));
-  if (!res.success) {
-    appendSystemBox("error", String(res.error ?? t("sessionSwitchUnknownError")));
-    return;
-  }
-  const state = await rpcRequest(rpc.getState());
-  if (state.success) applySessionState(state.data);
-  addStatusLine(tpl(t("thinkingLevelSet"), { level }));
+  await sessionCommandActions?.runThinkingCommand(arg);
 }
 
 async function sendOrStop(): Promise<void> {
@@ -11444,6 +11125,15 @@ configureCollapseFooterUi({
   scrollToBottom,
 });
 observeChatBlocks(els.thread);
+sessionCommandActions = createSessionCommandActions({
+  request: (command, timeoutMs) => rpcRequest(command, undefined, timeoutMs),
+  applySessionState: (value) => applySessionState(value),
+  appendSystemBox: (kind, text) => appendSystemBox(kind, text),
+  addStatusLine: (text) => addStatusLine(text),
+  copyWithSelection: (text) => copyWithSelection(text),
+  openModelPicker: () => els.btnModel.click(),
+  openThinkingPicker: () => els.btnThinking.click(),
+});
 composerCommands = createComposerCommands({
   input: els.input,
   dropdown: els.cmdDropdown,
