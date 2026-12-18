@@ -39,11 +39,14 @@ This fork is trimmed down to the browser use case and restyled:
 Requires Node.js >= 22.6 and `pi` on your `PATH`.
 
 ```bash
+# quick run after clone (the assembled packages/pi-webview/dist is tracked):
+node packages/pi-webview/dist/piw.js
+node packages/pi-webview/dist/piw.js --no-open --port 8900
+
+# development / rebuild:
 pnpm install
 pnpm build
 pnpm package:pi          # assembles packages/pi-webview (piw, piw-public, bridge, web UI)
-node packages/pi-webview/dist/piw.js            # starts the bridge and opens the browser
-node packages/pi-webview/dist/piw.js --no-open --port 8900
 ```
 
 Development:

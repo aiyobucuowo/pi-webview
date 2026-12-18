@@ -60,7 +60,11 @@ Do not invent scripts that are not in `package.json`.
 - `src/shared/` — tiny helpers shared across modules.
 - `packages/pi-webview/` — npm package assembled by `pnpm package:pi`
   (`dist/piw.js`, `dist/piw-public.js`, `dist/bridge.cjs`, `dist/web/`,
-  `dist/pi-helper-extension.mjs`). `dist/` is gitignored.
+  `dist/pi-helper-extension.mjs`). The assembled `packages/pi-webview/dist/`
+  IS tracked so another machine can pull and run it directly with
+  `node packages/pi-webview/dist/piw.js`; run `pnpm package:pi` before
+  committing bridge/UI changes so the tracked bundle stays in sync. The root
+  `dist/` build directory stays gitignored.
 - `tests/` — `node:test` suites, including bridge/unit tests and source-level
   assertions for UI wiring.
 - `tools/` — build, package and smoke scripts.

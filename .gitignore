@@ -1,7 +1,8 @@
 # Node
 node_modules/
-# Build output: dist/ specchia src/ (src è committata, dist no)
-dist/
+# Root build output (src is committed; the assembled package dist under
+# packages/pi-webview/dist IS tracked so another machine can pull and run it)
+/dist/
 out/
 
 # Coverage
