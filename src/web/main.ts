@@ -120,6 +120,10 @@ import {
   type HistoryWindowState,
 } from "./history-window.ts";
 import { createHistoryController } from "./history-controller.ts";
+import {
+  createUserRailController,
+  type UserRailDataController,
+} from "./user-rail-controller.ts";
 import { renderChildSessionBarView } from "./child-session-bar.ts";
 import { initSpeechUi, type SpeechUiController } from "./speech-ui.ts";
 import {
@@ -3335,81 +3339,19 @@ function cancelSidebarPrefetch(path: string): void {
   historyPrefetch?.cancel(path);
 }
 
-// Full-session user message index (from the bridge) for the right-side rail.
-interface UserMessageIndexState {
-  path: string;
-  signature: string;
-  total: number;
-  items: Array<{ index: number; text: string; entryId?: string }>;
-}
-let userMessageIndex: UserMessageIndexState | null = null;
-let userIndexRefreshTimer: number | null = null;
-
-function domUserText(el: HTMLElement): string {
-  const bubble = el.querySelector<HTMLElement>(".bubble.user");
-  return (bubble?.textContent ?? el.textContent ?? "").replace(/\s+/g, " ").trim();
-}
+// User message rail index/actions live in user-rail-controller.ts.
+let userRailData: UserRailDataController | null = null;
 
 function isUserRailDomFallback(): boolean {
-  return !(
-    currentSessionPath &&
-    historyView.window &&
-    historyView.window.path === currentSessionPath &&
-    userMessageIndex &&
-    userMessageIndex.path === currentSessionPath
-  );
+  return userRailData?.isDomFallback() ?? true;
 }
 
-function currentUserRailState(): {
-  items: Array<{ index: number; text: string }>;
-  total: number;
-} {
-  if (!isUserRailDomFallback() && userMessageIndex) {
-    return { items: userMessageIndex.items, total: Math.max(1, userMessageIndex.total) };
-  }
-  const domEls = Array.from(els.thread.querySelectorAll<HTMLElement>(".msg.user"));
-  return {
-    items: domEls.map((el, index) => ({ index, text: domUserText(el) })),
-    total: Math.max(1, domEls.length),
-  };
+function currentUserRailState(): { items: Array<{ index: number; text: string }>; total: number } {
+  return userRailData?.getState() ?? { items: [], total: 1 };
 }
 
 async function refreshUserMessageIndex(): Promise<void> {
-  const path = currentSessionPath;
-  if (!path) {
-    userMessageIndex = null;
-    decorateUserMessageActions();
-    userRail?.refresh();
-    return;
-  }
-  const res = await ideRequest({ type: "getSessionUserMessages", path });
-  if (currentSessionPath !== path) return;
-  if (res?.ok && res.data && typeof res.data === "object") {
-    const data = res.data as {
-      signature?: unknown;
-      total?: unknown;
-      items?: unknown;
-    };
-    const items = Array.isArray(data.items)
-      ? (data.items as Array<{ index?: unknown; text?: unknown; entryId?: unknown }>)
-          .filter((it) => typeof it?.index === "number")
-          .map((it) => ({
-            index: it.index as number,
-            text: typeof it.text === "string" ? it.text : "",
-            ...(typeof it.entryId === "string" ? { entryId: it.entryId } : {}),
-          }))
-      : [];
-    userMessageIndex = {
-      path,
-      signature: typeof data.signature === "string" ? data.signature : "",
-      total: typeof data.total === "number" ? data.total : items.length,
-      items,
-    };
-  } else {
-    userMessageIndex = null;
-  }
-  decorateUserMessageActions();
-  userRail?.refresh();
+  await userRailData?.refreshIndex();
 }
 
 function forkFromEntry(entryId: string): void {
@@ -3420,124 +3362,20 @@ function forkFromEntry(entryId: string): void {
   void runSessionMutation(rpc.fork(entryId), "forkCancelled", { prefillText: true });
 }
 
-/** Adds a fork icon under every user message of the rendered thread. */
 function decorateUserMessageActions(): void {
-  const domEls = Array.from(els.thread.querySelectorAll<HTMLElement>(".msg.user"));
-  if (domEls.length === 0) return;
-  const fallback = isUserRailDomFallback();
-  const items = fallback ? [] : (userMessageIndex?.items ?? []);
-  const win = historyView.window;
-  const offset = win ? items.filter((it) => it.index < win.start).length : 0;
-  domEls.forEach((el, i) => {
-    let actions = el.querySelector<HTMLElement>(":scope > .msg-actions");
-    if (!actions) {
-      actions = document.createElement("div");
-      actions.className = "msg-actions";
-      const fork = document.createElement("button");
-      fork.type = "button";
-      fork.className = "msg-action-btn msg-fork-btn";
-      fork.innerHTML = forkIcon();
-      fork.title = t("forkFromMessage");
-      fork.setAttribute("aria-label", fork.title);
-      fork.addEventListener("click", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        const entryId = fork.dataset.entryId ?? "";
-        if (entryId) forkFromEntry(entryId);
-        else void openForkPicker();
-      });
-      actions.appendChild(fork);
-      el.appendChild(actions);
-    }
-    const fork = actions.querySelector<HTMLButtonElement>(".msg-fork-btn");
-    if (!fork) return;
-    const item = fallback ? undefined : items[offset + i];
-    if (item?.entryId) fork.dataset.entryId = item.entryId;
-    else delete fork.dataset.entryId;
-  });
+  userRailData?.decorateUserMessageActions();
 }
 
 function scheduleUserIndexRefresh(): void {
-  if (userIndexRefreshTimer !== null) clearTimeout(userIndexRefreshTimer);
-  userIndexRefreshTimer = window.setTimeout(() => {
-    userIndexRefreshTimer = null;
-    void refreshUserMessageIndex();
-  }, 400);
+  userRailData?.scheduleIndexRefresh();
 }
 
-function scrollToUserMessage(el: HTMLElement): void {
-  const messagesRect = els.messages.getBoundingClientRect();
-  const msgRect = el.getBoundingClientRect();
-  const target = els.messages.scrollTop + (msgRect.top - messagesRect.top) - 16;
-  cancelPendingFollow();
-  autoFollowSuppressedUntil = performance.now() + 1200;
-  els.messages.scrollTo({ top: Math.max(0, target), behavior: "smooth" });
-  el.classList.remove("user-rail-flash");
-  void el.offsetWidth;
-  el.classList.add("user-rail-flash");
-  window.setTimeout(() => el.classList.remove("user-rail-flash"), 1200);
+async function handleUserRailJump(index: number, domFallback: boolean): Promise<void> {
+  await userRailData?.handleJump(index, domFallback);
 }
 
 function historyWindowRebuildBlocked(): boolean {
   return working || compacting;
-}
-
-async function handleUserRailJump(index: number, domFallback: boolean): Promise<void> {
-  if (historyWindowRebuildBlocked()) return;
-  if (domFallback) {
-    const domEls = Array.from(els.thread.querySelectorAll<HTMLElement>(".msg.user"));
-    const target = domEls[index];
-    if (target) scrollToUserMessage(target);
-    return;
-  }
-  const path = currentSessionPath;
-  if (!path) return;
-  let guard = 0;
-  let loadedOlder = false;
-  while (
-    historyView.window &&
-    historyView.window.path === path &&
-    index < historyView.window.start &&
-    guard++ < 30
-  ) {
-    const before = historyView.window.total - historyView.window.start;
-    const needed = historyView.window.start - index;
-    const limit = Math.min(1000, Math.max(historyLimit, needed + 20));
-    const older = await fetchHistoryWindow(path, before, limit);
-    if (historyWindowRebuildBlocked()) return;
-    if (!older || !historyView.window || historyView.window.path !== path) return;
-    if (older.signature !== historyView.window.signature) return;
-    historyView.window = {
-      ...historyView.window,
-      start: older.start,
-      messages: [...older.messages, ...historyView.window.messages],
-    };
-    loadedOlder = true;
-    if (older.start === 0) break;
-  }
-  if (loadedOlder && historyView.window && historyView.window.path === path) {
-    const scroller = els.messages;
-    const prevHeight = scroller.scrollHeight;
-    const prevTop = scroller.scrollTop;
-    historyView.renderWindowHistory(historyView.window, false, true);
-    scroller.scrollTop = prevTop + (scroller.scrollHeight - prevHeight);
-    historyView.updateLoadOlderButton();
-  }
-  const win = historyView.window;
-  if (!win || win.path !== path) return;
-  const items = userMessageIndex?.path === path ? userMessageIndex.items : [];
-  const ordinal = items.findIndex((it) => it.index === index);
-  const offset = items.filter((it) => it.index < win.start).length;
-  const domEls = Array.from(els.thread.querySelectorAll<HTMLElement>(".msg.user"));
-  const domIndex = ordinal >= 0 ? ordinal - offset : -1;
-  const target =
-    (domIndex >= 0 ? domEls[domIndex] : undefined) ??
-    (() => {
-      const known = items.find((it) => it.index === index);
-      if (!known) return undefined;
-      return domEls.find((el) => domUserText(el) === known.text.trim());
-    })();
-  if (target) scrollToUserMessage(target);
 }
 
 async function loadOlderHistory(): Promise<void> {
@@ -11913,12 +11751,36 @@ childSessionViewer = initChildSessionViewer({
   renderMarkdown,
   t,
 });
+userRailData = createUserRailController({
+  thread: els.thread,
+  messages: els.messages,
+  request: (req) => ideRequest(req),
+  getCurrentSessionPath: () => currentSessionPath,
+  getHistoryWindow: () => historyView.window,
+  setHistoryWindow: (win) => {
+    historyView.window = win;
+  },
+  renderWindowHistory: (win, running, keepScroll) =>
+    historyView.renderWindowHistory(win, running, keepScroll),
+  updateLoadOlderButton: () => historyView.updateLoadOlderButton(),
+  fetchHistoryWindow: (path, before, limit) =>
+    fetchHistoryWindow(path, before, limit),
+  getHistoryLimit: () => historyLimit,
+  isRebuildBlocked: () => historyWindowRebuildBlocked(),
+  cancelPendingFollow: () => cancelPendingFollow(),
+  suppressAutoFollow: (durationMs) => {
+    autoFollowSuppressedUntil = performance.now() + durationMs;
+  },
+  refreshRail: () => userRail?.refresh(),
+  forkEntry: (entryId) => forkFromEntry(entryId),
+  openForkPicker: () => void openForkPicker(),
+});
 userRail = initUserRail({
   t,
   getState: currentUserRailState,
   onJump: (index, dom) => void handleUserRailJump(index, dom),
   onFork: (index) => {
-    const item = userMessageIndex?.items.find((it) => it.index === index);
+    const item = userRailData?.itemAt(index);
     if (item?.entryId) forkFromEntry(item.entryId);
     else void openForkPicker();
   },
