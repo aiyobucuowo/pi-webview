@@ -84,7 +84,7 @@ test("treeEntryPreview formats message, model and custom entries", () => {
       { type: "message", message: { role: "user", content: [{ text: "hello" }] } },
       text,
     ),
-    { badge: "user", text: '"[{\\"text\\":\\"hello\\"}]"' },
+    { badge: "user", text: '[{"text":"hello"}]' },
   );
   assert.deepEqual(
     treeEntryPreview({ type: "model_change", provider: "p", modelId: "m" }, text),
