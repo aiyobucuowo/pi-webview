@@ -102,7 +102,6 @@ import {
   filterSessions,
 } from "./session-picker.ts";
 import { sessionLabel } from "./session-labels.ts";
-import { thinkingPaintDecision } from "./thinking-render.ts";
 import { openFolderBrowser } from "./folder-browser.ts";
 import { renderSessionSidebar } from "./session-sidebar.ts";
 import { attachPreferencesListeners } from "./preferences-ui.ts";
@@ -221,6 +220,7 @@ import { createCompactionController } from "./compaction-controller.ts";
 import { createHistoryRenderer } from "./history-renderer.ts";
 import { createStartupBanner } from "./startup-banner.ts";
 import { createWaitingResponse } from "./waiting-response.ts";
+import { createThinkingView } from "./thinking-view.ts";
 import { contentToText } from "./session-content.ts";
 import {
   collapseFooterBindings,
@@ -315,7 +315,6 @@ import {
   attachFileIcon,
   agenticMetricIcon,
   newChatIcon,
-  thinkingBlocksIcon,
   settingsIcon,
   reloadIcon,
   chatIcon,
@@ -3988,19 +3987,6 @@ let assistantStreamPrepared = false;
 let markdownAccum = "";
 let markdownRenderTimer: ReturnType<typeof setTimeout> | null = null;
 const MARKDOWN_RENDER_INTERVAL_MS = 80;
-let thinkingEl: HTMLElement | null = null;
-let thinkingContentEl: HTMLElement | null = null;
-let thinkingSpinnerEl: HTMLElement | null = null;
-let thinkingTimerEl: HTMLElement | null = null;
-let thinkingStartedAt = 0;
-let thinkingTimer: ReturnType<typeof setInterval> | null = null;
-let thinkingRenderFrame: number | null = null;
-let thinkingRenderedLength = 0;
-// Raw text of every thinking body (live and resumed ones). The markdown is
-// rendered from this source only while the block is open: a collapsed thought
-// is never formatted, and never re-parsed, while its reasoning streams.
-const thinkingBodySources = new WeakMap<HTMLElement, () => string>();
-const thinkingBodyPainted = new WeakMap<HTMLElement, string>();
 // the STOP button lives in the STATUS BAR (right of the context):
 // red, visible only with an active turn, clickable independently
 function updateThinkingStopBtn(visible: boolean): void {
@@ -4041,8 +4027,6 @@ document.addEventListener("keydown", (e) => {
     void stopWorking();
   }
 });
-let thinkingAccum = "";
-let thinkingContentRendered = false;
 let toolsEl: HTMLElement | null = null;
 let toolsPre: HTMLPreElement | null = null;
 let toolsText = "";
@@ -4431,7 +4415,7 @@ function createAgenticBlock(before?: HTMLElement | null, live = false): AgenticB
 
   root.append(head, body);
   wrapper.appendChild(root);
-  setThinkingBodyExpanded(body, thinkingBlocksExpandedByDefault());
+  setThinkingBodyExpanded(body, thinkingView.blocksExpandedByDefault());
   renderAgenticThinkingSummary(root);
   updateThinkingBlocksButton();
   const block: AgenticBlock = {
@@ -4586,22 +4570,7 @@ function prepareAssistantStream(): void {
     clearTimeout(markdownRenderTimer);
     markdownRenderTimer = null;
   }
-  thinkingEl = null;
-  thinkingContentEl = null;
-  thinkingSpinnerEl = null;
-  thinkingTimerEl = null;
-  if (thinkingTimer !== null) {
-    clearInterval(thinkingTimer);
-    thinkingTimer = null;
-  }
-  if (thinkingRenderFrame !== null) {
-    cancelAnimationFrame(thinkingRenderFrame);
-    thinkingRenderFrame = null;
-  }
-  thinkingStartedAt = 0;
-  thinkingAccum = "";
-  thinkingRenderedLength = 0;
-  thinkingContentRendered = false;
+  thinkingView.resetStream();
   toolsEl = null;
   toolsPre = null;
   toolsText = "";
@@ -4633,304 +4602,54 @@ function scheduleMarkdownRender(): void {
 }
 
 // --- thinking with loader (no <details>: bar + label + spinner + timer) -----
+// card/timer/markdown state lives in thinking-view.ts; wrappers keep the
+// message-streaming and agentic hooks readable.
 
-function makeThinkingHead(withSpinner = true): {
-  head: HTMLElement;
-  label: HTMLElement;
-  spinner?: HTMLElement;
-  timer?: HTMLElement;
-  stop?: HTMLElement;
-} {
-  const head = document.createElement("div");
-  head.className = "thinking-head";
-  const label = document.createElement("span");
-  label.className = "thinking-label";
-  label.textContent = t("thought");
-  const timer = document.createElement("span");
-  timer.className = "thinking-timer";
-  timer.textContent = "0s";
-  const icon = document.createElement("span");
-  icon.className = "thinking-icon";
-  icon.innerHTML = agenticMetricIcon("thought");
-  if (withSpinner) {
-    const spinner = document.createElement("span");
-    spinner.className = "spinner";
-    head.append(spinner, icon, label, timer);
-    return { head, label, spinner, timer };
-  }
-  head.append(icon, label, timer);
-  return { head, label, timer };
-}
-
-// pi's setting is authoritative for a chat's initial state. The header action
-// can override it for the currently displayed chat only.
-let thinkingExpansionOverride: boolean | null = null;
-let thinkingChatKey: string | null = null;
-
-function thinkingBlocksExpandedByDefault(): boolean {
-  return thinkingExpansionOverride ?? false;
-}
-
-function thinkingBodies(): HTMLElement[] {
-  return Array.from(
-    els.thread.querySelectorAll<HTMLElement>(
-      ".thinking-card.thought-card:not(.agentic-thinking-member) > .thinking-content, .agentic-thinking-body",
-    ),
-  );
-}
-
-function setThinkingBodyExpanded(body: HTMLElement, expanded: boolean): void {
-  body.hidden = !expanded;
-  // The block became visible: this is the first moment its markdown is needed.
-  // An inner thought still waits for the Agentic parent to become visible.
-  if (expanded) renderThinkingBody(body);
-  if (expanded && body.classList.contains("agentic-thinking-body")) {
-    for (const thought of body.querySelectorAll<HTMLElement>(
-      ".agentic-thinking-member > .thinking-content",
-    ))
-      renderThinkingBody(thought);
-    for (const tool of body.querySelectorAll<HTMLDetailsElement>(
-      "details.tool-card[open]",
-    )) {
-      hydrateToolBody(tool);
-    }
-    updateThinkingTimer();
-    waitingResponse.refreshTimerForBody(body);
-  }
-  if (body.classList.contains("agentic-thinking-body")) {
+const thinkingView = createThinkingView({
+  thread: els.thread,
+  thinkingBlocksButton: els.thinkingBlocks,
+  getAgenticThinking: () => agenticThinking,
+  getThinkingSlot: () => thinkingSlot,
+  getChatKey: () => currentSessionPath ?? `new:${workspacePath ?? ""}`,
+  ensureLiveAgenticBlock: () => ensureLiveAgenticBlock(),
+  registerAgenticThought: (card, state) => registerAgenticThought(card, state),
+  unregisterAgenticItem: (card) => unregisterAgenticItem(card),
+  setAgenticItemState: (card, state) => setAgenticItemState(card, state),
+  applyToolChain: () => applyToolChain(),
+  hydrateToolBody: (details) => hydrateToolBody(details),
+  setToolTimersForBody: (body, expanded) => {
     for (const [card, state] of toolTimers) {
       if (!body.contains(card)) continue;
       if (expanded) resumeToolTimer(card, state);
       else pauseToolTimer(state);
     }
-  }
-  const collapsible = body.parentElement;
-  const footerBinding = collapsible ? collapseFooterBindings.get(collapsible) : undefined;
-  if (footerBinding) {
-    if (!expanded) footerBinding.footer.hidden = true;
-    scheduleCollapseFooterUpdate(footerBinding);
-  }
-  const head = body.previousElementSibling;
-  if (
-    head?.classList.contains("thinking-head") ||
-    head?.classList.contains("agentic-thinking-head")
-  ) {
-    head.setAttribute("aria-expanded", String(expanded));
-  }
-}
+  },
+  syncCollapseFooterForBody: (body, expanded) => {
+    const collapsible = body.parentElement;
+    const footerBinding = collapsible ? collapseFooterBindings.get(collapsible) : undefined;
+    if (footerBinding) {
+      if (!expanded) footerBinding.footer.hidden = true;
+      scheduleCollapseFooterUpdate(footerBinding);
+    }
+  },
+  refreshWaitingTimerForBody: (body) => waitingResponse.refreshTimerForBody(body),
+  scrollToBottom: () => scrollToBottom(),
+});
 
 function updateThinkingBlocksButton(): void {
-  const bodies = thinkingBodies();
-  const allExpanded = bodies.length > 0 && bodies.every((body) => !body.hidden);
-  const action = allExpanded ? "collapse" : "expand";
-  els.thinkingBlocks.disabled = bodies.length === 0;
-  els.thinkingBlocks.innerHTML = thinkingBlocksIcon(action);
-  els.thinkingBlocks.title = t(
-    action === "expand" ? "expandAllThinking" : "collapseAllThinking",
-  );
-  els.thinkingBlocks.setAttribute("aria-label", els.thinkingBlocks.title);
-  els.thinkingBlocks.setAttribute("aria-expanded", String(allExpanded));
+  thinkingView.updateBlocksButton();
 }
 
-function activateThinkingCard(
-  card: HTMLElement,
-  body: HTMLElement,
-  insideAgenticBlock = false,
-): void {
-  card.classList.add("thought-card");
-  if (insideAgenticBlock) card.classList.add("agentic-thinking-member");
-  setThinkingBodyExpanded(
-    body,
-    insideAgenticBlock ? true : thinkingBlocksExpandedByDefault(),
-  );
-}
-
-function wireThinkingHead(head: HTMLElement, body: HTMLElement): void {
-  head.setAttribute("role", "button");
-  head.tabIndex = 0;
-  const toggle = (): void => {
-    if (body.closest(".agentic-thinking-card")) return;
-    setThinkingBodyExpanded(body, body.hidden);
-    updateThinkingBlocksButton();
-  };
-  head.addEventListener("click", toggle);
-  head.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" && event.key !== " ") return;
-    event.preventDefault();
-    toggle();
-  });
+function setThinkingBodyExpanded(body: HTMLElement, expanded: boolean): void {
+  thinkingView.setBodyExpanded(body, expanded);
 }
 
 function syncThinkingChat(): void {
-  const key = currentSessionPath ?? `new:${workspacePath ?? ""}`;
-  if (thinkingChatKey === key) return;
-  thinkingChatKey = key;
-  thinkingExpansionOverride = null;
+  thinkingView.syncChat();
 }
 
-function updateThinkingTimer(now = performance.now()): void {
-  if (!thinkingTimerEl || thinkingStartedAt <= 0) return;
-  if (thinkingTimerEl.closest<HTMLElement>(".agentic-thinking-body")?.hidden) return;
-  const secs = Math.max(0, Math.floor((now - thinkingStartedAt) / 1000));
-  const value = `${secs}s`;
-  if (thinkingTimerEl.textContent !== value) thinkingTimerEl.textContent = value;
-}
-
-function startThinkingTimer(startedAt = performance.now()): void {
-  if (thinkingTimer !== null) clearInterval(thinkingTimer);
-  thinkingStartedAt = startedAt;
-  updateThinkingTimer();
-  // The label displays whole seconds: one tick per second is sufficient,
-  // including while the parent is collapsed (where no DOM write is needed).
-  thinkingTimer = setInterval(() => updateThinkingTimer(), 1000);
-}
-
-function stopThinkingTimer(): void {
-  if (thinkingTimer !== null) {
-    clearInterval(thinkingTimer);
-    thinkingTimer = null;
-  }
-  if (thinkingTimerEl && thinkingStartedAt > 0) {
-    const secs = Math.max(1, Math.floor((performance.now() - thinkingStartedAt) / 1000));
-    thinkingTimerEl.textContent = `${secs}s`;
-  }
-}
-
-/** Registers the raw text behind a thinking body (markdown is rendered on
- *  demand from it, so a collapsed block keeps the source without formatting). */
-function bindThinkingBody(body: HTMLElement, source: () => string): void {
-  thinkingBodySources.set(body, source);
-}
-
-/** Formats one thinking body with markdown. A collapsed body is left
- *  untouched: it is painted when the block is expanded. Returns true when the
- *  rendered HTML changed. */
-function renderThinkingBody(body: HTMLElement): boolean {
-  const source = thinkingBodySources.get(body);
-  if (!source) return false;
-  const text = source().trim();
-  const member = body.parentElement?.classList.contains("agentic-thinking-member");
-  const parent = member ? body.closest<HTMLElement>(".agentic-thinking-body") : null;
-  // History cards are first built detached; live cards can remain mounted in
-  // a closed Agentic block. Neither case needs Markdown until it is visible.
-  const ancestorHidden = !!member && (!parent || parent.hidden);
-  if (
-    thinkingPaintDecision(
-      body.hidden,
-      text,
-      thinkingBodyPainted.get(body),
-      ancestorHidden,
-    ) !== "paint"
-  ) {
-    return false; // collapsed until expanded, or already up to date
-  }
-  body.innerHTML = renderMarkdown(text);
-  enhanceCodeBlocks(body);
-  thinkingBodyPainted.set(body, text);
-  return true;
-}
-
-function renderThinkingContent(): void {
-  thinkingRenderFrame = null;
-  if (!thinkingContentEl || thinkingRenderedLength >= thinkingAccum.length) return;
-  if (!renderThinkingBody(thinkingContentEl)) return; // collapsed: painted on expand
-  thinkingRenderedLength = thinkingAccum.length;
-  scrollToBottom();
-}
-
-function scheduleThinkingContentRender(): void {
-  if (!thinkingContentEl || thinkingContentEl.hidden) return;
-  const agenticBody = thinkingContentEl.closest<HTMLElement>(".agentic-thinking-body");
-  if (agenticBody?.hidden) return;
-  if (thinkingRenderFrame !== null) return;
-  thinkingRenderFrame = requestAnimationFrame(renderThinkingContent);
-}
-
-function flushThinkingContentRender(): void {
-  if (thinkingRenderFrame !== null) {
-    cancelAnimationFrame(thinkingRenderFrame);
-    thinkingRenderFrame = null;
-  }
-  renderThinkingContent();
-}
-
-function ensureThinkingLoader(): HTMLElement {
-  const agenticBlock = ensureLiveAgenticBlock();
-  const destination = agenticBlock?.body ?? thinkingSlot;
-  if (!thinkingEl && destination) {
-    thinkingContentRendered = false;
-    thinkingEl = document.createElement("div");
-    thinkingEl.className = "thinking-card";
-    const { head, spinner, timer } = makeThinkingHead();
-    thinkingSpinnerEl = spinner ?? null;
-    thinkingTimerEl = timer ?? null;
-    thinkingContentEl = document.createElement("div");
-    thinkingContentEl.className = "thinking-content";
-    thinkingRenderedLength = 0;
-    bindThinkingBody(thinkingContentEl, () => thinkingAccum);
-    activateThinkingCard(thinkingEl, thinkingContentEl, !!agenticBlock);
-    if (!agenticBlock) wireThinkingHead(head, thinkingContentEl);
-    thinkingEl.append(head, thinkingContentEl);
-    destination.appendChild(thinkingEl);
-    registerAgenticThought(thinkingEl);
-    updateThinkingBlocksButton();
-    if (!agenticBlock) {
-      applyToolChain(); // first thinking block: evaluate the 3px gap with the previous one
-    }
-    startThinkingTimer();
-    scrollToBottom();
-  }
-  return thinkingEl as HTMLElement;
-}
-
-// at thinking end: spinner removed, the content stays expandable
-function finishThinking(): void {
-  if (!thinkingEl) return;
-  flushThinkingContentRender();
-  stopThinkingTimer();
-  thinkingSpinnerEl?.remove();
-  thinkingSpinnerEl = null;
-  const content = thinkingAccum.trim();
-  // A lazy body must not keep reading the global streaming accumulator: the
-  // next thought resets it before the user may expand this completed card.
-  if (thinkingContentEl) bindThinkingBody(thinkingContentEl, () => content);
-  if (content) {
-    // the final text is markdown too; a collapsed block is painted on expand
-    if (thinkingContentEl) renderThinkingBody(thinkingContentEl);
-    setAgenticItemState(thinkingEl, "success");
-    thinkingContentRendered = true;
-  } else {
-    unregisterAgenticItem(thinkingEl);
-    thinkingEl.remove();
-    thinkingEl = null;
-    thinkingContentEl = null;
-    updateThinkingBlocksButton();
-  }
-}
-
-// run end (STOP, provider abort, pi exit): a thought that is still streaming
-// never receives its end event, so it would keep its spinner, timer and
-// running counter forever — a yellow animated count in a finished block. The
-// partial text stays visible, marked as interrupted instead.
 function interruptThinking(): void {
-  if (!thinkingEl || thinkingContentRendered) return;
-  flushThinkingContentRender();
-  stopThinkingTimer();
-  thinkingSpinnerEl?.remove();
-  thinkingSpinnerEl = null;
-  const content = thinkingAccum.trim();
-  if (thinkingContentEl) bindThinkingBody(thinkingContentEl, () => content);
-  if (content) {
-    if (thinkingContentEl) renderThinkingBody(thinkingContentEl);
-    setAgenticItemState(thinkingEl, "interrupted");
-    thinkingContentRendered = true;
-    return;
-  }
-  unregisterAgenticItem(thinkingEl);
-  thinkingEl.remove();
-  thinkingEl = null;
-  thinkingContentEl = null;
-  updateThinkingBlocksButton();
+  thinkingView.interruptThinking();
 }
 
 // --- "Waiting for response" indicator (provider inactivity watchdog) -------
@@ -4952,7 +4671,7 @@ const waitingResponse = createWaitingResponse({
   ensureAssistantBubble: () => openAssistantBubble(),
   ensureLiveAgenticBlock: () => ensureLiveAgenticBlock(),
   markWaitingOnlyAgentic: (block) => markWaitingOnlyAgenticBlock(block),
-  wireThinkingHead: (head, body) => wireThinkingHead(head, body),
+  wireThinkingHead: (head, body) => thinkingView.wireThinkingHead(head, body),
   applyToolChain: () => applyToolChain(),
   scrollToBottom: () => scrollToBottom(),
   removeEmptyActiveAgenticBlock: () => removeEmptyActiveAgenticBlock(),
@@ -4971,49 +4690,15 @@ function disarmWaitingResponse(preserveEmptyAgentic = false): void {
 function promoteWaitingToThinking(): void {
   const waiting = waitingResponse.takeForPromotion();
   if (!waiting) return;
-  const { card, spinnerEl, timerEl, contentEl, labelEl, startedAt } = waiting;
-  if (labelEl) labelEl.textContent = t("thought");
-  card.classList.remove("waiting-card");
-  thinkingEl = card;
-  thinkingSpinnerEl = spinnerEl;
-  thinkingTimerEl = timerEl;
-  thinkingContentEl = contentEl;
-  thinkingRenderedLength = 0;
-  if (thinkingContentEl) bindThinkingBody(thinkingContentEl, () => thinkingAccum);
-  const agenticBlock = agenticThinking ? ensureLiveAgenticBlock() : null;
-  if (agenticBlock && card.parentElement !== agenticBlock.body) {
-    agenticBlock.body.appendChild(card);
-  }
-  const insideAgenticBlock = card.closest(".agentic-thinking-card") !== null;
-  if (thinkingContentEl) {
-    activateThinkingCard(card, thinkingContentEl, insideAgenticBlock);
-    if (insideAgenticBlock) {
-      const oldHead = thinkingContentEl.previousElementSibling as HTMLElement | null;
-      oldHead?.removeAttribute("role");
-      oldHead?.removeAttribute("tabindex");
-      registerAgenticThought(card);
-    }
-  }
-  startThinkingTimer(startedAt);
-  updateThinkingBlocksButton();
-  scrollToBottom();
+  thinkingView.promoteWaiting(waiting);
 }
 
 /** Close current thought/tool grouping at an externally visible boundary. */
 function breakInternalActivityChain(): void {
-  if (thinkingEl && !thinkingContentRendered) finishThinking();
+  thinkingView.finishIfPending();
   disarmWaitingResponse();
   breakAgenticChain();
-  // A following thought must create a fresh card instead of reusing the one
-  // completed before compaction or an injected user steering message.
-  thinkingEl = null;
-  thinkingContentEl = null;
-  thinkingSpinnerEl = null;
-  thinkingTimerEl = null;
-  thinkingStartedAt = 0;
-  thinkingAccum = "";
-  thinkingRenderedLength = 0;
-  thinkingContentRendered = true;
+  thinkingView.clearForBoundary();
 }
 
 // --- footer slots filled by the pi EXTENSIONS (ctx.ui.setStatus) -----------
@@ -5490,25 +5175,11 @@ function finalizeMessage(msg: FinalizedMessage): void {
   if (currentText || agenticThinking) {
     // thinking before the text: the slot is already before .md in the DOM
     const hadStreamedText = markdownAccum.length > 0;
-    if (thinkingEl && !thinkingContentRendered) finishThinking();
-    if (msg.thinking.trim() && !thinkingContentRendered) {
-      const card = document.createElement("div");
-      card.className = "thinking-card";
-      const { head } = makeThinkingHead(false);
-      const body = document.createElement("div");
-      body.className = "thinking-content";
-      bindThinkingBody(body, () => msg.thinking);
-      const agenticBlock = ensureLiveAgenticBlock();
-      card.append(head, body);
-      activateThinkingCard(card, body, !!agenticBlock);
-      if (!agenticBlock) wireThinkingHead(head, body);
-      (agenticBlock?.body ?? thinkingSlot)?.appendChild(card);
-      if (agenticBlock && !agenticBlock.body.hidden) renderThinkingBody(body);
-      registerAgenticThought(card, msg.aborted ? "interrupted" : "success");
-      updateThinkingBlocksButton();
-      thinkingContentRendered = true;
+    thinkingView.finishIfPending();
+    if (msg.thinking.trim() && !thinkingView.isContentRendered()) {
+      thinkingView.finalizeThinking(msg.thinking, !!msg.aborted);
     }
-    if (msg.aborted && thinkingEl) setAgenticItemState(thinkingEl, "interrupted");
+    if (msg.aborted) thinkingView.markAborted();
     if (thinkingSlot && !thinkingSlot.hasChildNodes()) thinkingSlot.remove();
     // Some providers only expose the authoritative text at message_end. It is
     // still a visible-content boundary before any following tool calls.
@@ -5924,40 +5595,6 @@ function buildToolCard(
     else if (isShellTool(tc.name)) renderShellToolArguments(d, tc.args);
   }
   return d;
-}
-
-function buildThinkingCard(
-  content: string,
-  durationMs = 0,
-  insideAgenticBlock = false,
-): HTMLElement {
-  const card = document.createElement("div");
-  card.className = "thinking-card";
-  const head = document.createElement("div");
-  head.className = "thinking-head";
-  const icon = document.createElement("span");
-  icon.className = "thinking-icon";
-  icon.innerHTML = agenticMetricIcon("thought");
-  const label = document.createElement("span");
-  label.className = "thinking-label";
-  label.textContent = t("thought");
-  head.append(icon, label);
-  // estimated duration: assistant timestamp − previous message timestamp
-  // (in the tool loop that gap is the LLM reasoning time, dominated by the
-  // thinking) — same format as the live timers (min 1s, rounded)
-  if (durationMs > 0) {
-    const timer = document.createElement("span");
-    timer.className = "thinking-timer";
-    timer.textContent = `${Math.max(1, Math.round(durationMs / 1000))}s`;
-    head.appendChild(timer);
-  }
-  const body = document.createElement("div");
-  body.className = "thinking-content";
-  bindThinkingBody(body, () => content);
-  card.append(head, body);
-  activateThinkingCard(card, body, insideAgenticBlock);
-  if (!insideAgenticBlock) wireThinkingHead(head, body);
-  return card;
 }
 
 // compact card for a tool result (truncated output)
@@ -6785,7 +6422,7 @@ function renderRpcEvent(evt: RpcEvent): void {
     case "text_delta":
       // Visible model text is a hard boundary: close the current consecutive
       // thinking/tool chain before rendering the text itself.
-      if (thinkingEl && !thinkingContentRendered) finishThinking();
+      thinkingView.finishIfPending();
       disarmWaitingResponse();
       breakAgenticChain();
       if (!currentMsg) openAssistantBubble();
@@ -6807,20 +6444,19 @@ function renderRpcEvent(evt: RpcEvent): void {
         // cancel the pending waiting timer, otherwise it fires at 1s and a
         // GHOST "waiting" card appears next to the real thinking block
         disarmWaitingResponse();
-        ensureThinkingLoader();
+        thinkingView.ensureLoader();
       }
-      thinkingAccum += action.delta;
-      scheduleThinkingContentRender();
+      thinkingView.appendDelta(action.delta);
       break;
     case "thinking_end":
       // This ends one content block, not necessarily the complete reasoning:
       // some providers emit two or more consecutive thinking blocks. Flush
       // its last delta but keep the clock alive until text/tool/message_end.
-      flushThinkingContentRender();
+      thinkingView.flushContentRender();
       break;
     case "tool_call_start":
       trailingToolOutputs.assistantToolCall();
-      if (thinkingEl && !thinkingContentRendered) finishThinking();
+      thinkingView.finishIfPending();
       // the name arrives with toolcall_start (partial.content[index].name):
       // the card is born ALREADY with the real name, no "tool" placeholder
       // Keep an empty agentic shell for normal tools so the waiting card is
@@ -6883,7 +6519,7 @@ function renderRpcEvent(evt: RpcEvent): void {
     case "tool_args_delta":
       // Fallback for providers/older pi versions that omit toolcall_start.
       trailingToolOutputs.assistantToolCall();
-      if (thinkingEl && !thinkingContentRendered) finishThinking();
+      thinkingView.finishIfPending();
       disarmWaitingResponse(agenticThinking);
       const fallbackCard = ensureToolCard();
       startToolTimer(fallbackCard);
@@ -6944,7 +6580,7 @@ function renderRpcEvent(evt: RpcEvent): void {
       break;
     case "tool_call":
       trailingToolOutputs.assistantToolCall();
-      if (thinkingEl && !thinkingContentRendered) finishThinking();
+      thinkingView.finishIfPending();
       disarmWaitingResponse(agenticThinking);
       if (toolsEl) {
         const tcName = action.toolCall.name;
@@ -7752,7 +7388,7 @@ const historyRenderer = createHistoryRenderer({
   renderUserContent: (content, timestamp) => renderUserContent(content, timestamp),
   buildSessionCard: (customType, text) => buildSessionCard(customType, text),
   buildThinkingCard: (content, durationMs, insideAgenticBlock) =>
-    buildThinkingCard(content, durationMs, insideAgenticBlock),
+    thinkingView.buildThinkingCard(content, durationMs, insideAgenticBlock),
   buildToolCard: (tc, formatArguments, lazyAgenticBody) =>
     buildToolCard(tc, formatArguments, lazyAgenticBody),
   splitAskUserCard: (card, id, questions) => splitAskUserCard(card, id, questions),
@@ -7826,12 +7462,7 @@ els.scrollBottom.addEventListener("click", () => {
   scrollToBottom(true);
 });
 els.thinkingBlocks.addEventListener("click", () => {
-  const bodies = thinkingBodies();
-  if (bodies.length === 0) return;
-  const expand = bodies.some((body) => body.hidden);
-  thinkingExpansionOverride = expand;
-  for (const body of bodies) setThinkingBodyExpanded(body, expand);
-  updateThinkingBlocksButton();
+  thinkingView.toggleAll();
 });
 // A wheel-up gesture expresses intent before the browser emits its scroll
 // event. Disable following immediately so an already scheduled render frame
@@ -9403,15 +9034,7 @@ function renderDemo(): void {
   const asst = addMsg("assistant");
 
   // Thinking precedes the text and follows pi's default visibility setting.
-  const thought = document.createElement("div");
-  thought.className = "thinking-card";
-  const { head } = makeThinkingHead(false);
-  const tb = document.createElement("div");
-  tb.className = "thinking-content";
-  bindThinkingBody(tb, () => t("demoThought"));
-  activateThinkingCard(thought, tb);
-  wireThinkingHead(head, tb);
-  thought.append(head, tb);
+  const thought = thinkingView.buildThinkingCard(t("demoThought"));
   asst.appendChild(thought);
   updateThinkingBlocksButton();
 
