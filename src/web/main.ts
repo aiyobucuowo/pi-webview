@@ -126,8 +126,8 @@ import {
 import {
   createAttachmentsUi,
   type AttachmentsUiController,
-  type PendingAttachment,
 } from "./attachments-ui.ts";
+import { createSteeringUi, type SteeringUiController } from "./steering-ui.ts";
 import {
   createHistoryPrefetch,
   historyWindowKey,
@@ -259,12 +259,6 @@ import {
   stripEditorSelectionContext,
   type ActiveEditorSelection,
 } from "./selection-context.ts";
-import {
-  pairQueuedAttachments,
-  SteeringAttachmentTracker,
-  stripRestoredAttachmentMentions,
-  type QueuedAttachmentEntry,
-} from "./steering-attachments.ts";
 import {
   effectiveStatsBarCompact,
   normalizeHiddenStatusKeys,
@@ -1838,7 +1832,7 @@ async function switchToEmptyWorkspace(folder: string): Promise<void> {
     workspacePath = data?.workspace ?? folder;
     workspaceLabel = workspacePath.split(/[\\/]/).pop() ?? "";
     currentSessionPath = data?.sessionPath ?? null;
-    renderNativeQueues([], []);
+    steeringUi?.clear();
     refreshSessionNotificationOverride();
     historyView.renderedState = null;
     els.thread.textContent = "";
@@ -3909,7 +3903,7 @@ async function performSwitchSession(path: string): Promise<boolean> {
       void refreshSessions(true);
       return false;
     }
-    renderNativeQueues([], []);
+    steeringUi?.clear();
     currentSessionPath = path;
     persistSessionPath();
     // Refresh get_state after the switch. pi already restored the saved model.
@@ -6754,9 +6748,8 @@ function renderRpcEvent(evt: RpcEvent): void {
     const followUp = Array.isArray(evt.followUp)
       ? evt.followUp.filter((message): message is string => typeof message === "string")
       : [];
-    nativeFollowUpQueue = followUp;
     // Preserve the exact arrays from pi, including repeated identical messages.
-    renderNativeQueues(steeringAttachments.update(steering), followUp);
+    steeringUi?.updateQueues(steering, followUp);
     return;
   }
   // pi clamps the thinking level to the active model's supported levels (a
@@ -6784,11 +6777,7 @@ function renderRpcEvent(evt: RpcEvent): void {
     ).message;
     const role = msg?.role;
     if (role === "user") {
-      const queuedBefore = steeringAttachments.snapshot();
-      const queuedAfter = steeringAttachments.delivered(extractTextContent(msg?.content));
-      if (queuedAfter.length !== queuedBefore.length) {
-        renderNativeQueues(queuedAfter, nativeFollowUpQueue);
-      }
+      steeringUi?.userDelivered(extractTextContent(msg?.content));
       // Every accepted user message is a visible boundary: close the current
       // thought/tool chain, render the message, then start a fresh provider
       // wait. pi emits the initial prompt after agent_start + turn_start and
@@ -6854,7 +6843,7 @@ function renderRpcEvent(evt: RpcEvent): void {
       startupRpcQuestionIds.clear();
       // INTENTIONAL restart (Apply CLI flags): pi is restarting with the new
       // command line → no error; the re-init arrives with pi_restarted
-      renderNativeQueues([], []);
+      steeringUi?.clear();
       setComposerActivity("connection_closed");
       piRestarting = true;
       updateSendButton();
@@ -6872,7 +6861,7 @@ function renderRpcEvent(evt: RpcEvent): void {
     failRunningTools();
     if (compacting) finishCompaction(true, (evt.errorMessage as string) ?? undefined);
     disarmWaitingResponse();
-    renderNativeQueues([], []);
+    steeringUi?.clear();
     setComposerActivity("connection_closed");
     initialAgentWaitStartedAt = 0;
     updateSendButton();
@@ -6902,7 +6891,7 @@ function renderRpcEvent(evt: RpcEvent): void {
     // restart completed: re-initialize WITHOUT reload (transparent): session
     // state + config; the current session is resumed by the companion with
     // --session, currentSessionPath is still in memory
-    renderNativeQueues([], []);
+    steeringUi?.clear();
     piRestarting = false;
     // the fresh process reloaded the project resources: the trust chip shows
     // the status it was launched with and the pending "!" disappears
@@ -8045,7 +8034,7 @@ function resetRemotePresentation(): void {
   assistantStreamPrepared = false;
   Object.assign(stream, emptyStream());
   setComposerActivity("connection_closed");
-  renderNativeQueues([], []);
+  steeringUi?.clear();
 }
 
 // faithful history: text, thinking and CARDS of the used tools (like the live view)
@@ -9805,7 +9794,7 @@ async function runSessionMutation(
     historyView.stashCurrentThread();
     currentSessionPath = null;
     refreshSessionNotificationOverride();
-    renderNativeQueues([], []);
+    steeringUi?.clear();
     historyView.renderedState = null;
     els.thread.textContent = "";
     historyView.renderedWindowKey = null;
@@ -10090,176 +10079,19 @@ async function sendOrStop(): Promise<void> {
   els.input.focus();
 }
 
-// --- steering: pi-owned queue + read-only panel (plan 0004) -----------------
-
-// Enter while busy sends to pi immediately. prompt(streamingBehavior: "steer")
-// matches the TUI path while streaming; during compaction the dedicated steer
-// RPC hands the message straight to the same native queue without a webview wait.
-// Pi's queue protocol currently exposes text only. This sidecar retains attachment
-// bytes while queue_update remains the authority for membership and ordering.
-const steeringAttachments = new SteeringAttachmentTracker<PendingAttachment>();
-let nativeFollowUpQueue: string[] = [];
+// Steering queue panel/tracker live in steering-ui.ts.
+let steeringUi: SteeringUiController | null = null;
 
 function submitSteering(): void {
-  const attachments = attachmentsUi?.getAttachments() ?? [];
-  const text = els.input.value.trim();
-  const imageAtts = modelSupportsVision
-    ? attachments.filter((a) => a.mimeType.startsWith("image/") && a.dataBase64)
-    : [];
-  const fileAtts = attachments.filter((a) => !imageAtts.includes(a));
-  const visibleMessage = [text, ...fileAtts.map((a) => `[attachment: ${a.path}]`)]
-    .filter(Boolean)
-    .join("\n\n");
-  if (!visibleMessage && imageAtts.length === 0) return;
-  const message = attachVisibleContext(visibleMessage);
-  const images = imageAtts.map((a) => ({
-    type: "image" as const,
-    data: a.dataBase64!,
-    mimeType: a.mimeType,
-  }));
-  sessionHasMessages = true;
-  if (text) pushMessageHistory(text);
-  const command = compacting
-    ? rpc.steer(message, images.length > 0 ? images : undefined)
-    : rpc.prompt(message, {
-        ...(images.length > 0 ? { images } : {}),
-        streamingBehavior: "steer",
-      });
-  const ticket = steeringAttachments.stage(message, attachments);
-  void rpcRequest(command).then(
-    (response) => {
-      steeringAttachments.settle(ticket);
-      if (!response.success) addStatusLine(t("steerSendFailed"));
-    },
-    () => {
-      steeringAttachments.settle(ticket);
-      addStatusLine(t("steerSendFailed"));
-    },
-  );
-  els.input.value = "";
-  resetInputHeight();
-  clearAttachments();
-  els.input.focus();
-}
-
-function renderNativeQueues(
-  steering: QueuedAttachmentEntry<PendingAttachment>[],
-  followUp: string[],
-): void {
-  renderSteerPanel([
-    ...steering,
-    ...followUp.map((message) => ({ message, attachments: [] })),
-  ]);
+  steeringUi?.submit();
 }
 
 function updateSteerPlaceholder(): void {
-  if (working || compacting) {
-    els.input.placeholder = t("steerPlaceholder");
-    return;
-  }
-  els.input.placeholder =
-    messageHistory.length > 0
-      ? `${t("messagePlaceholder")} · ${t("historyHint")}`
-      : t("messagePlaceholder");
+  steeringUi?.updatePlaceholder();
 }
 
-// queue_update is the sole source for this panel. Repeated equal messages are
-// intentionally rendered as separate rows in the exact order provided by pi.
-function renderSteerPanel(queued: QueuedAttachmentEntry<PendingAttachment>[]): void {
-  const panel = els.steerPanel;
-  const wasHidden = panel.hidden;
-  panel.textContent = "";
-  if (queued.length === 0) {
-    panel.hidden = true;
-    return;
-  }
-  panel.hidden = false;
-  if (wasHidden) scrollToBottom(true);
-  const head = document.createElement("div");
-  head.className = "steer-head";
-  const title = document.createElement("span");
-  title.className = "steer-title";
-  title.textContent = tpl(t("steerQueueCount"), { n: String(queued.length) });
-  head.appendChild(title);
-  const dequeue = document.createElement("button");
-  dequeue.type = "button";
-  dequeue.className = "steer-dequeue";
-  dequeue.textContent = t("steerDequeue");
-  dequeue.title = t("steerDequeueHint");
-  dequeue.addEventListener("click", () => void dequeueSteering());
-  head.appendChild(dequeue);
-  panel.appendChild(head);
-  for (const entry of queued) appendSteerRow(panel, entry);
-}
-
-function appendSteerRow(
-  panel: HTMLElement,
-  entry: QueuedAttachmentEntry<PendingAttachment>,
-): void {
-  const text = stripEditorSelectionContext(entry.message);
-  const row = document.createElement("div");
-  row.className = "steer-row";
-  const label = document.createElement("span");
-  label.className = "steer-text";
-  label.textContent = text;
-  label.title = text;
-  row.appendChild(label);
-  for (const attachment of entry.attachments) {
-    const chip = document.createElement("span");
-    chip.className = "steer-attachment";
-    const icon = document.createElement("span");
-    icon.className = "steer-attachment-icon";
-    icon.innerHTML = attachFileIcon();
-    const name = document.createElement("span");
-    name.textContent = attachment.name;
-    name.title = attachment.path;
-    chip.append(icon, name);
-    row.appendChild(chip);
-  }
-  panel.appendChild(row);
-}
-
-// pi returns and clears both native queues. No local queue is mutated or
-// retried: queue_update remains authoritative for the visible state.
 async function dequeueSteering(): Promise<void> {
-  const attachmentSnapshot = steeringAttachments.snapshot();
-  try {
-    const response = await rpcRequest(rpc.clearQueue());
-    if (!response.success) {
-      addStatusLine(t("steerDequeueFailed"));
-      return;
-    }
-    const data = response.data as { steering?: unknown; followUp?: unknown } | undefined;
-    const steering = Array.isArray(data?.steering)
-      ? data.steering.filter((message): message is string => typeof message === "string")
-      : [];
-    const followUp = Array.isArray(data?.followUp)
-      ? data.followUp.filter((message): message is string => typeof message === "string")
-      : [];
-    const restoredSteering = pairQueuedAttachments(steering, attachmentSnapshot);
-    const restored = [
-      ...restoredSteering,
-      ...followUp.map((message) => ({ message, attachments: [] as PendingAttachment[] })),
-    ];
-    const text = restored
-      .map((entry) =>
-        stripRestoredAttachmentMentions(
-          stripEditorSelectionContext(entry.message),
-          entry.attachments,
-        ),
-      )
-      .filter(Boolean)
-      .join("\n\n");
-    const restoredAttachments = restored.flatMap((entry) => entry.attachments);
-    if (!text && restoredAttachments.length === 0) return;
-    const current = els.input.value;
-    els.input.value = current.trim() && text ? `${text}\n\n${current}` : text || current;
-    attachmentsUi?.appendAttachments(restoredAttachments);
-    autogrowInput();
-    els.input.focus();
-  } catch {
-    addStatusLine(t("steerDequeueFailed"));
-  }
+  await steeringUi?.dequeue();
 }
 
 // --- thinking/tool block aggregation (3px) ---------------------------------
@@ -10774,6 +10606,27 @@ attachmentsUi = createAttachmentsUi({
   addStatusLine: (text) => addStatusLine(text),
   isVsCode: () => runtime.isVsCode,
 });
+steeringUi = createSteeringUi({
+  input: els.input,
+  steerPanel: els.steerPanel,
+  request: (command, timeoutMs) => rpcRequest(command, undefined, timeoutMs),
+  getAttachments: () => attachmentsUi?.getAttachments() ?? [],
+  clearAttachments: () => clearAttachments(),
+  appendAttachments: (list) => attachmentsUi?.appendAttachments(list),
+  getModelSupportsVision: () => modelSupportsVision,
+  getWorking: () => working,
+  getCompacting: () => compacting,
+  setSessionHasMessages: (value) => {
+    sessionHasMessages = value;
+  },
+  pushMessageHistory: (text) => pushMessageHistory(text),
+  attachVisibleContext: (message) => attachVisibleContext(message),
+  addStatusLine: (text) => addStatusLine(text),
+  resetInputHeight: () => resetInputHeight(),
+  autogrowInput: () => autogrowInput(),
+  scrollToBottom: (force) => scrollToBottom(force),
+  getMessageHistoryLength: () => messageHistory.length,
+});
 sessionCommandActions = createSessionCommandActions({
   request: (command, timeoutMs) => rpcRequest(command, undefined, timeoutMs),
   applySessionState: (value) => applySessionState(value),
@@ -10957,7 +10810,7 @@ sessionActions = createSessionActions({
     historyView.stashCurrentThread();
     currentSessionPath = null;
     refreshSessionNotificationOverride();
-    renderNativeQueues([], []);
+    steeringUi?.clear();
     historyView.renderedState = null;
     els.thread.textContent = "";
     historyView.renderedWindowKey = null;
@@ -10967,7 +10820,7 @@ sessionActions = createSessionActions({
   },
   refreshSessionAfterDelete: () => {
     refreshSessionNotificationOverride();
-    renderNativeQueues([], []);
+    steeringUi?.clear();
   },
   askCrossWorkspaceAction: (folder) => askCrossWorkspaceSessionAction(folder),
   resumeSessionInWorkspace: (path, cwd) => resumeSessionInWorkspace(path, cwd),
