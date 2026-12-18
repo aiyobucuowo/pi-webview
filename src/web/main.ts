@@ -220,6 +220,7 @@ import {
   createPresentedUi,
   type PendingToolOutput,
 } from "./presented-ui.ts";
+import { createCompactionController } from "./compaction-controller.ts";
 import {
   collapseFooterBindings,
   configureCollapseFooterUi,
@@ -3151,7 +3152,7 @@ async function recoverSessionData(isCurrent: () => boolean): Promise<boolean> {
     if (
       !restoringRemote &&
       (working ||
-        compacting ||
+        compaction.isCompacting() ||
         (state.data as { isStreaming?: boolean } | undefined)?.isStreaming)
     )
       return false;
@@ -3287,7 +3288,7 @@ const historyView = createHistoryController({
   els: { thread: els.thread, messages: els.messages, loadOlder: els.loadOlder },
   getHistoryLimit: () => historyLimit,
   getWorking: () => working,
-  getCompacting: () => compacting,
+  getCompacting: () => compaction.isCompacting(),
   setSessionHasMessages: (value) => {
     sessionHasMessages = value;
   },
@@ -3361,7 +3362,7 @@ async function handleUserRailJump(index: number, domFallback: boolean): Promise<
 }
 
 function historyWindowRebuildBlocked(): boolean {
-  return working || compacting;
+  return working || compaction.isCompacting();
 }
 
 async function loadOlderHistory(): Promise<void> {
@@ -3470,7 +3471,7 @@ async function loadHistory(): Promise<boolean> {
       }
       updateSendButton();
       updateSteerPlaceholder();
-      updateThinkingStopBtn(working && !compacting);
+      updateThinkingStopBtn(working && !compaction.isCompacting());
     }
     seedMessageHistory(messages.slice(-historyLimit));
     // welcome banner: only while the session has no real messages yet (new/
@@ -6754,7 +6755,7 @@ function renderRpcEvent(evt: RpcEvent): void {
     endSessionLoading(); // also clears the loading timers
     hideBootLoader();
     failRunningTools();
-    if (compacting) finishCompaction(true, (evt.errorMessage as string) ?? undefined);
+    if (compaction.isCompacting()) finishCompaction(true, (evt.errorMessage as string) ?? undefined);
     disarmWaitingResponse();
     steeringUi?.clear();
     setComposerActivity("connection_closed");
@@ -6797,7 +6798,7 @@ function renderRpcEvent(evt: RpcEvent): void {
     // A unified Apply may have changed launch flags; keep its single dirty
     // state aligned while preserving edits staged during unrelated restarts.
     settingsDialog?.syncAfterRestart();
-    if (compacting) finishCompaction(true, "restart");
+    if (compaction.isCompacting()) finishCompaction(true, "restart");
     void (async () => {
       await requestConfig();
       if (!demoMode) {
@@ -7821,7 +7822,7 @@ function renderIdeEvent(evt: IdeEvent): void {
     persistentSession = true;
     restoringRemote = evt.resumed;
     if (restoringRemote) beginSessionLoading();
-    else if (assistantStreamPrepared || compacting) resetRemotePresentation();
+    else if (assistantStreamPrepared || compaction.isCompacting()) resetRemotePresentation();
     updateStatus();
     return;
   }
@@ -7928,7 +7929,7 @@ function contentToText(content: unknown): string {
 // Drop detached DOM references and timers before restoring the live tail.
 function resetRemotePresentation(): void {
   closeInlineDialog();
-  if (compacting) finishCompaction(false);
+  if (compaction.isCompacting()) finishCompaction(false);
   breakInternalActivityChain();
   currentMsg = currentText = thinkingSlot = null;
   assistantStreamPrepared = false;
@@ -8394,7 +8395,7 @@ const PI_CORE_ISSUE_URL = "";
 // not possible via RPC today (abortCompaction is only in-process in the TUI)
 // → at the confirmation the honest outcome is shown with the pi-core gap reference.
 els.statsCtx.addEventListener("click", () => {
-  if (compacting) {
+  if (compaction.isCompacting()) {
     void showConfirm(t("compactStopAsk")).then((ok) => {
       if (ok) {
         // no RPC to abort the compact: informative block (pattern of
@@ -8417,96 +8418,31 @@ els.statsCtx.addEventListener("click", () => {
 // spinner + running seconds. At the end the block stays with "Compacted"
 // and the elapsed seconds (same pattern as the sent-loader).
 
-let compacting = false;
-let compactWrapper: HTMLElement | null = null;
-let compactTimerEl: HTMLElement | null = null;
-let compactStartedAt = 0;
-let compactClock: ReturnType<typeof setInterval> | null = null;
+const compaction = createCompactionController({
+  ctxGauge: els.ctxGauge,
+  isWorking: () => working,
+  breakInternalActivityChain: () => breakInternalActivityChain(),
+  setComposerActivity: (event) => setComposerActivity(event),
+  updateSendButton: () => updateSendButton(),
+  updateSteerPlaceholder: () => updateSteerPlaceholder(),
+  updateThinkingStopBtn: (visible) => updateThinkingStopBtn(visible),
+  addStatusMessage: () => addMsg("status"),
+  scrollToBottom: (force) => scrollToBottom(force),
+  fetchSessionStats: () => fetchSessionStats(),
+  dequeueSteering: () => dequeueSteering(),
+  rpcRequest: (command, id, timeoutMs) => rpcRequest(command, id, timeoutMs),
+});
 
 function showCompactionBlock(): void {
-  if (compacting) return;
-  // Compaction is a hard boundary for both normal thoughts and Agentic
-  // thinking. Any later internal activity starts in a fresh block.
-  breakInternalActivityChain();
-  compacting = true;
-  setComposerActivity("compaction_start");
-  updateSendButton();
-  updateSteerPlaceholder();
-  updateThinkingStopBtn(false);
-  els.ctxGauge.classList.add("loading");
-  const wrapper = addMsg("status");
-  wrapper.className = "msg status compact-msg";
-  compactWrapper = wrapper;
-  const card = document.createElement("div");
-  card.className = "thinking-card";
-  const head = document.createElement("div");
-  head.className = "thinking-head";
-  const label = document.createElement("span");
-  label.className = "thinking-label";
-  label.textContent = t("compacting");
-  const spinner = document.createElement("span");
-  spinner.className = "spinner";
-  compactTimerEl = document.createElement("span");
-  compactTimerEl.className = "thinking-timer";
-  compactTimerEl.textContent = "0s";
-  head.append(spinner, label, compactTimerEl);
-  card.appendChild(head);
-  wrapper.appendChild(card);
-  compactStartedAt = performance.now();
-  compactClock = setInterval(() => {
-    if (compactTimerEl) {
-      compactTimerEl.textContent = `${Math.round((performance.now() - compactStartedAt) / 1000)}s`;
-    }
-  }, 500);
-  scrollToBottom();
+  compaction.showCompactionBlock();
 }
 
 function finishCompaction(error: boolean, errMsg?: string): void {
-  if (!compacting) return;
-  compacting = false;
-  if (compactClock) {
-    clearInterval(compactClock);
-    compactClock = null;
-  }
-  if (compactWrapper) {
-    const label = compactWrapper.querySelector(".thinking-label");
-    const spinner = compactWrapper.querySelector(".spinner");
-    if (spinner) spinner.remove(); // only text + elapsed seconds remain
-    if (label) {
-      label.textContent = error ? t("compactionError") : t("compacted");
-      label.classList.toggle("error", error);
-      if (errMsg) (label as HTMLElement).title = errMsg; // technical detail on hover
-    }
-  }
-  compactWrapper = null;
-  compactTimerEl = null;
-  // Automatic compaction may continue the same outer agent run. Preserve
-  // steering/STOP until agent_settled; an idle manual compact still unlocks.
-  setComposerActivity("compaction_end");
-  updateSendButton();
-  updateSteerPlaceholder();
-  updateThinkingStopBtn(false);
-  els.ctxGauge.classList.remove("loading");
-  void fetchSessionStats(); // the gauge updates (reset after compact)
+  compaction.finishCompaction(error, errMsg);
 }
 
-// from the gauge/label click: shows the block and sends the compact RPC
-// NOTE: no timeout (the compact can take tens of seconds); the outcome
-// arrives from the compaction_end event (real outcome) or from the response
 async function startCompactionFromUi(): Promise<void> {
-  if (compacting) return;
-  // clear_queue is authoritative: restore pi's pending messages before compact,
-  // without maintaining a second queue in the webview.
-  if (working) await dequeueSteering();
-  showCompactionBlock();
-  rpcRequest(rpc.compact(), undefined, 0).then(
-    (res) => {
-      const failed = (res as { success?: boolean; error?: string }).success === false;
-      finishCompaction(failed, (res as { error?: string }).error);
-    },
-    (err: unknown) =>
-      finishCompaction(true, err instanceof Error ? err.message : String(err)),
-  );
+  await compaction.startCompactionFromUi();
 }
 
 // --- user actions -----------------------------------------------------------
@@ -9136,7 +9072,7 @@ async function applyTrustChoice(id: TrustOptionId): Promise<void> {
     renderTrust(data);
     return;
   }
-  if (!working && !compacting) {
+  if (!working && !compaction.isCompacting()) {
     await restartSessionForTrust(data);
     return;
   }
@@ -9400,8 +9336,8 @@ function submitSpeechText(rawText: string): boolean {
   const message = attachVisibleContext(text);
   sessionHasMessages = true;
   pushMessageHistory(text);
-  if (working || compacting) {
-    const command = compacting
+  if (working || compaction.isCompacting()) {
+    const command = compaction.isCompacting()
       ? rpc.steer(message)
       : rpc.prompt(message, { streamingBehavior: "steer" });
     void rpcRequest(command).then(
@@ -9513,7 +9449,7 @@ let treeGotoPending: { resolve: (ok: boolean) => void; timer: number } | null = 
 
 async function navigateTreeTo(entryId: string): Promise<boolean> {
   if (!entryId) return false;
-  if (working || compacting || switchingSession) {
+  if (working || compaction.isCompacting() || switchingSession) {
     addSystemBox("warn", t("treeNavigateBusy"));
     return false;
   }
@@ -9688,7 +9624,7 @@ els.reload.addEventListener("click", async () => {
   if (demoMode || reloadInProgress) return;
   // confirmation only when an operation is in progress (model turn or
   // compaction); otherwise the reload goes straight ahead, no dialog
-  if (working || compacting) {
+  if (working || compaction.isCompacting()) {
     const msg = usesWebSocketBridge
       ? t("reloadConfirmStandalone")
       : t("reloadConfirmIde");
@@ -10119,7 +10055,7 @@ steeringUi = createSteeringUi({
   appendAttachments: (list) => attachmentsUi?.appendAttachments(list),
   getModelSupportsVision: () => modelSupportsVision,
   getWorking: () => working,
-  getCompacting: () => compacting,
+  getCompacting: () => compaction.isCompacting(),
   setSessionHasMessages: (value) => {
     sessionHasMessages = value;
   },
@@ -10169,7 +10105,7 @@ composerSend = createComposerSend({
   attachVisibleContext: (message) => attachVisibleContext(message),
   renderUserContent: (content) => renderUserContent(content),
   appendSystemBox: (kind, text) => appendSystemBox(kind, text),
-  shouldSteer: () => working || compacting,
+  shouldSteer: () => working || compaction.isCompacting(),
   sendPrompt: (command) => {
     transport?.send({ channel: "rpc", payload: command });
   },
