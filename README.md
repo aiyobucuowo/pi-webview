@@ -29,7 +29,8 @@ This fork is trimmed down to the browser use case and restyled:
 - **Split frontend**: `main.ts` helpers extracted into `format.ts`,
   `collapse-footer-ui.ts`, `inline-dialogs.ts`, `appearance.ts`,
   `session-sidebar.ts`, `chat-search.ts`, `sidebar-search.ts`, `speech-ui.ts`,
-  `settings-dialog.ts`, `preferences-ui.ts`, `session-actions.ts`, `history-window.ts`,
+  `settings-dialog.ts`, `preferences-ui.ts`, `session-actions.ts`,
+  `history-window.ts`, `history-controller.ts`,
   `child-session-bar.ts`,
   `child-session-viewer.ts`, `message-timestamps.ts`, `file-panel.ts`,
   `file-tabs.ts`, `templates.ts`.

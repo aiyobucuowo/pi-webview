@@ -119,6 +119,7 @@ import {
   type HistoryPrefetchController,
   type HistoryWindowState,
 } from "./history-window.ts";
+import { createHistoryController } from "./history-controller.ts";
 import { renderChildSessionBarView } from "./child-session-bar.ts";
 import { initSpeechUi, type SpeechUiController } from "./speech-ui.ts";
 import {
@@ -1823,11 +1824,11 @@ async function switchToEmptyWorkspace(folder: string): Promise<void> {
     currentSessionPath = data?.sessionPath ?? null;
     renderNativeQueues([], []);
     refreshSessionNotificationOverride();
-    renderedState = null;
+    historyView.renderedState = null;
     els.thread.textContent = "";
-    renderedWindowKey = null;
-    historyWindow = null;
-    updateLoadOlderButton();
+    historyView.renderedWindowKey = null;
+    historyView.window = null;
+    historyView.updateLoadOlderButton();
     sessionHasMessages = false;
     historyLoaded = await refreshSessions();
   } finally {
@@ -2766,33 +2767,33 @@ async function ensureHistoryIndexLoaded(path: string, index: number): Promise<vo
   let guard = 0;
   let loadedOlder = false;
   while (
-    historyWindow &&
-    historyWindow.path === path &&
-    index < historyWindow.start &&
+    historyView.window &&
+    historyView.window.path === path &&
+    index < historyView.window.start &&
     guard++ < 30
   ) {
-    const before = historyWindow.total - historyWindow.start;
-    const needed = historyWindow.start - index;
+    const before = historyView.window.total - historyView.window.start;
+    const needed = historyView.window.start - index;
     const limit = Math.min(1000, Math.max(historyLimit, needed + 20));
     const older = await fetchHistoryWindow(path, before, limit);
     if (historyWindowRebuildBlocked()) return;
-    if (!older || !historyWindow || historyWindow.path !== path) return;
-    if (older.signature !== historyWindow.signature) return;
-    historyWindow = {
-      ...historyWindow,
+    if (!older || !historyView.window || historyView.window.path !== path) return;
+    if (older.signature !== historyView.window.signature) return;
+    historyView.window = {
+      ...historyView.window,
       start: older.start,
-      messages: [...older.messages, ...historyWindow.messages],
+      messages: [...older.messages, ...historyView.window.messages],
     };
     loadedOlder = true;
     if (older.start === 0) break;
   }
-  if (loadedOlder && historyWindow && historyWindow.path === path) {
+  if (loadedOlder && historyView.window && historyView.window.path === path) {
     const scroller = els.messages;
     const prevHeight = scroller.scrollHeight;
     const prevTop = scroller.scrollTop;
-    renderWindowHistory(historyWindow, false, true);
+    historyView.renderWindowHistory(historyView.window, false, true);
     scroller.scrollTop = prevTop + (scroller.scrollHeight - prevHeight);
-    updateLoadOlderButton();
+    historyView.updateLoadOlderButton();
   }
 }
 
@@ -2815,23 +2816,23 @@ async function jumpToSearchMatch(
   let guard = 0;
   while (
     !target &&
-    historyWindow &&
-    historyWindow.path === path &&
-    historyWindow.start > 0 &&
+    historyView.window &&
+    historyView.window.path === path &&
+    historyView.window.start > 0 &&
     guard++ < 12
   ) {
-    const before = historyWindow.total - historyWindow.start;
+    const before = historyView.window.total - historyView.window.start;
     const older = await fetchHistoryWindow(path, before, 500);
-    if (!older || !historyWindow || historyWindow.path !== path) break;
-    if (older.signature !== historyWindow.signature) break;
+    if (!older || !historyView.window || historyView.window.path !== path) break;
+    if (older.signature !== historyView.window.signature) break;
     const merged: HistoryWindowState = {
-      ...historyWindow,
+      ...historyView.window,
       start: older.start,
-      messages: [...older.messages, ...historyWindow.messages],
+      messages: [...older.messages, ...historyView.window.messages],
     };
-    historyWindow = merged;
-    renderWindowHistory(merged, false, true);
-    updateLoadOlderButton();
+    historyView.window = merged;
+    historyView.renderWindowHistory(merged, false, true);
+    historyView.updateLoadOlderButton();
     target = findSearchTarget(match, query);
   }
   if (target) scrollToSearchTarget(target);
@@ -2850,8 +2851,8 @@ async function openSearchMatch(
     if (
       currentSessionPath === result.path &&
       !sessionLoading &&
-      renderedState?.win.path === result.path &&
-      historyWindow?.path === result.path
+      historyView.renderedState?.win.path === result.path &&
+      historyView.window?.path === result.path
     ) {
       break;
     }
@@ -3292,71 +3293,24 @@ async function refreshSessionsOnce(
   return historyLoaded;
 }
 
-// Windowed history: the bridge reads the session file through pi's SDK and
-// sends only the last `historyLimit` messages; older pages load on demand.
-let historyWindow: HistoryWindowState | null = null;
-let renderedWindowKey: string | null = null;
-
-// Per-session rendered thread DOM cache: switching back to an already rendered,
-// unchanged session swaps the saved nodes in instead of rebuilding the thread.
-interface ThreadDomCacheEntry {
-  win: HistoryWindowState;
-  key: string;
-  nodes: Node[];
-  scrollTop: number;
-}
-const threadDomCache = new Map<string, ThreadDomCacheEntry>();
-const THREAD_DOM_CACHE_LIMIT = 4;
-let renderedState: { win: HistoryWindowState; key: string } | null = null;
-
-function stashCurrentThread(): void {
-  const state = renderedState;
-  if (!state) return;
-  if (state.key !== historyWindowKey(state.win)) return;
-  if (working || compacting) return;
-  const path = state.win.path;
-  const nodes = Array.from(els.thread.childNodes);
-  if (nodes.length === 0) return;
-  for (const node of nodes) node.remove();
-  threadDomCache.delete(path);
-  threadDomCache.set(path, {
-    win: state.win,
-    key: state.key,
-    nodes,
-    scrollTop: els.messages.scrollTop,
-  });
-  while (threadDomCache.size > THREAD_DOM_CACHE_LIMIT) {
-    const oldest = threadDomCache.keys().next().value;
-    if (oldest === undefined) break;
-    threadDomCache.delete(oldest);
-  }
-  renderedState = null;
-}
-
-function tryRestoreThreadFromCache(path: string): boolean {
-  const entry = threadDomCache.get(path);
-  if (!entry) return false;
-  if (renderedState && renderedState.win.path !== path) stashCurrentThread();
-  renderedState = null;
-  els.thread.textContent = "";
-  const fragment = document.createDocumentFragment();
-  for (const node of entry.nodes) fragment.appendChild(node);
-  els.thread.appendChild(fragment);
-  threadDomCache.delete(path);
-  historyWindow = entry.win;
-  renderedWindowKey = entry.key;
-  renderedState = { win: entry.win, key: entry.key };
-  sessionHasMessages = entry.win.messages.some((m) => {
-    const role = (m as { role?: string }).role;
-    return role === "user" || role === "assistant" || role === "custom";
-  });
-  updateLoadOlderButton();
-  decorateUserMessageActions();
-  cancelPendingFollow();
-  autoFollowSuppressedUntil = performance.now() + 800;
-  els.messages.scrollTop = entry.scrollTop;
-  return true;
-}
+// Rendered history window state + DOM cache live in history-controller.ts.
+const historyView = createHistoryController({
+  els: { thread: els.thread, messages: els.messages, loadOlder: els.loadOlder },
+  getHistoryLimit: () => historyLimit,
+  getWorking: () => working,
+  getCompacting: () => compacting,
+  setSessionHasMessages: (value) => {
+    sessionHasMessages = value;
+  },
+  renderHistory: (messages, running, keepScroll) =>
+    renderHistory(messages, running, keepScroll),
+  seedMessageHistory: (messages) => seedMessageHistory(messages),
+  decorateUserMessageActions: () => decorateUserMessageActions(),
+  cancelPendingFollow: () => cancelPendingFollow(),
+  suppressAutoFollow: (durationMs) => {
+    autoFollowSuppressedUntil = performance.now() + durationMs;
+  },
+});
 
 let filePanel: FilePanelController | null = null;
 let templates: TemplatesController | null = null;
@@ -3381,37 +3335,6 @@ function cancelSidebarPrefetch(path: string): void {
   historyPrefetch?.cancel(path);
 }
 
-function updateLoadOlderButton(): void {
-  els.loadOlder.hidden = !historyWindow || historyWindow.start <= 0;
-}
-
-function renderWindowHistory(
-  win: HistoryWindowState,
-  running = false,
-  keepScroll = false,
-): void {
-  if (keepScroll) {
-    cancelPendingFollow();
-  } else if (renderedState && renderedState.win.path !== win.path) {
-    stashCurrentThread();
-  }
-  threadDomCache.delete(win.path);
-  const history = withAgentStopEntries(win.messages, {
-    entries: win.entries,
-    leafId: win.leafId ?? "",
-  });
-  renderHistory(history, running, keepScroll);
-  seedMessageHistory(win.messages.slice(-historyLimit));
-  sessionHasMessages = win.messages.some((m) => {
-    const role = (m as { role?: string }).role;
-    return role === "user" || role === "assistant" || role === "custom";
-  });
-  renderedWindowKey = historyWindowKey(win);
-  renderedState = { win, key: renderedWindowKey };
-  updateLoadOlderButton();
-  decorateUserMessageActions();
-}
-
 // Full-session user message index (from the bridge) for the right-side rail.
 interface UserMessageIndexState {
   path: string;
@@ -3430,8 +3353,8 @@ function domUserText(el: HTMLElement): string {
 function isUserRailDomFallback(): boolean {
   return !(
     currentSessionPath &&
-    historyWindow &&
-    historyWindow.path === currentSessionPath &&
+    historyView.window &&
+    historyView.window.path === currentSessionPath &&
     userMessageIndex &&
     userMessageIndex.path === currentSessionPath
   );
@@ -3503,7 +3426,7 @@ function decorateUserMessageActions(): void {
   if (domEls.length === 0) return;
   const fallback = isUserRailDomFallback();
   const items = fallback ? [] : (userMessageIndex?.items ?? []);
-  const win = historyWindow;
+  const win = historyView.window;
   const offset = win ? items.filter((it) => it.index < win.start).length : 0;
   domEls.forEach((el, i) => {
     let actions = el.querySelector<HTMLElement>(":scope > .msg-actions");
@@ -3572,35 +3495,35 @@ async function handleUserRailJump(index: number, domFallback: boolean): Promise<
   let guard = 0;
   let loadedOlder = false;
   while (
-    historyWindow &&
-    historyWindow.path === path &&
-    index < historyWindow.start &&
+    historyView.window &&
+    historyView.window.path === path &&
+    index < historyView.window.start &&
     guard++ < 30
   ) {
-    const before = historyWindow.total - historyWindow.start;
-    const needed = historyWindow.start - index;
+    const before = historyView.window.total - historyView.window.start;
+    const needed = historyView.window.start - index;
     const limit = Math.min(1000, Math.max(historyLimit, needed + 20));
     const older = await fetchHistoryWindow(path, before, limit);
     if (historyWindowRebuildBlocked()) return;
-    if (!older || !historyWindow || historyWindow.path !== path) return;
-    if (older.signature !== historyWindow.signature) return;
-    historyWindow = {
-      ...historyWindow,
+    if (!older || !historyView.window || historyView.window.path !== path) return;
+    if (older.signature !== historyView.window.signature) return;
+    historyView.window = {
+      ...historyView.window,
       start: older.start,
-      messages: [...older.messages, ...historyWindow.messages],
+      messages: [...older.messages, ...historyView.window.messages],
     };
     loadedOlder = true;
     if (older.start === 0) break;
   }
-  if (loadedOlder && historyWindow && historyWindow.path === path) {
+  if (loadedOlder && historyView.window && historyView.window.path === path) {
     const scroller = els.messages;
     const prevHeight = scroller.scrollHeight;
     const prevTop = scroller.scrollTop;
-    renderWindowHistory(historyWindow, false, true);
+    historyView.renderWindowHistory(historyView.window, false, true);
     scroller.scrollTop = prevTop + (scroller.scrollHeight - prevHeight);
-    updateLoadOlderButton();
+    historyView.updateLoadOlderButton();
   }
-  const win = historyWindow;
+  const win = historyView.window;
   if (!win || win.path !== path) return;
   const items = userMessageIndex?.path === path ? userMessageIndex.items : [];
   const ordinal = items.findIndex((it) => it.index === index);
@@ -3619,24 +3542,24 @@ async function handleUserRailJump(index: number, domFallback: boolean): Promise<
 
 async function loadOlderHistory(): Promise<void> {
   if (historyWindowRebuildBlocked()) return;
-  if (!historyWindow || historyWindow.start <= 0) return;
-  const before = historyWindow.total - historyWindow.start;
-  const older = await fetchHistoryWindow(historyWindow.path, before);
+  if (!historyView.window || historyView.window.start <= 0) return;
+  const before = historyView.window.total - historyView.window.start;
+  const older = await fetchHistoryWindow(historyView.window.path, before);
   if (historyWindowRebuildBlocked()) return;
-  if (!older || !historyWindow) return;
-  if (older.signature !== historyWindow.signature) return;
+  if (!older || !historyView.window) return;
+  if (older.signature !== historyView.window.signature) return;
   const merged: HistoryWindowState = {
-    ...historyWindow,
+    ...historyView.window,
     start: older.start,
-    messages: [...older.messages, ...historyWindow.messages],
+    messages: [...older.messages, ...historyView.window.messages],
   };
   const scroller = els.messages;
   const prevHeight = scroller.scrollHeight;
   const prevTop = scroller.scrollTop;
-  historyWindow = merged;
-  renderWindowHistory(merged, false, true);
+  historyView.window = merged;
+  historyView.renderWindowHistory(merged, false, true);
   scroller.scrollTop = prevTop + (scroller.scrollHeight - prevHeight);
-  updateLoadOlderButton();
+  historyView.updateLoadOlderButton();
 }
 
 async function loadHistory(): Promise<boolean> {
@@ -3659,24 +3582,24 @@ async function loadHistory(): Promise<boolean> {
       const win = await fetchHistoryWindow(currentSessionPath);
       if (!isCurrentSession(epoch)) return false;
       if (win) {
-        historyWindow = win;
+        historyView.window = win;
         historyLoadFailed = false;
         loadingHadInteractiveRequest = false;
         interactiveHistoryRetryAvailable = false;
-        if (renderedWindowKey !== historyWindowKey(win)) renderWindowHistory(win);
+        if (historyView.renderedWindowKey !== historyWindowKey(win)) historyView.renderWindowHistory(win);
         else {
-          if (renderedState && renderedState.key === renderedWindowKey) {
-            renderedState.win = win;
+          if (historyView.renderedState && historyView.renderedState.key === historyView.renderedWindowKey) {
+            historyView.renderedState.win = win;
           }
-          updateLoadOlderButton();
+          historyView.updateLoadOlderButton();
         }
         loaded = true;
         throw { __windowHit: true };
       }
     }
     // new/unsaved session (or bridge history unavailable): pi RPC fallback
-    historyWindow = null;
-    updateLoadOlderButton();
+    historyView.window = null;
+    historyView.updateLoadOlderButton();
     const metadata = rpcRequest(rpc.getEntries(), undefined, SESSION_HISTORY_TIMEOUT_MS);
     // On reattach, make get_messages the last awaited frame. Its live snapshot
     // must be painted synchronously before the next WebSocket message task.
@@ -3702,7 +3625,7 @@ async function loadHistory(): Promise<boolean> {
     interactiveHistoryRetryAvailable = false;
     // only the LAST historyLimit turns: the long history is
     // truncated from the top (never the whole session)
-    const history = withAgentStopEntries(
+    const entriesHistory = withAgentStopEntries(
       messages,
       entries.success ? entries.data : undefined,
     );
@@ -3710,7 +3633,7 @@ async function loadHistory(): Promise<boolean> {
       restoringRemote && Array.isArray(res.live) ? (res.live as RpcEvent[]) : null;
     if (live) resetRemotePresentation();
     renderHistory(
-      history.slice(-historyLimit),
+      entriesHistory.slice(-historyLimit),
       live?.some((evt) => evt.type === "agent_start"),
     );
     restoringRemote = false;
@@ -3733,7 +3656,7 @@ async function loadHistory(): Promise<boolean> {
       const role = (m as { role?: string }).role;
       return role === "user" || role === "assistant" || role === "custom";
     });
-    renderedWindowKey = null;
+    historyView.renderedWindowKey = null;
     loaded = true;
   } catch (error) {
     if (typeof error === "object" && error !== null && "__windowHit" in error) {
@@ -3929,13 +3852,13 @@ async function resumeSessionInWorkspace(path: string, folder: string): Promise<v
     // optimistic paint from DOM cache / prefetched window before the pi restart
     const prefetched = historyPrefetch?.take(path) ?? null;
     let restored = false;
-    if (threadDomCache.has(path)) restored = tryRestoreThreadFromCache(path);
-    let early: HistoryWindowState | null = restored ? historyWindow : null;
+    if (historyView.threadDomCache.has(path)) restored = historyView.tryRestoreThreadFromCache(path);
+    let early: HistoryWindowState | null = restored ? historyView.window : null;
     if (!restored) {
       early = prefetched ?? (await fetchHistoryWindow(path));
       if (early) {
-        historyWindow = early;
-        if (renderedWindowKey !== historyWindowKey(early)) renderWindowHistory(early);
+        historyView.window = early;
+        if (historyView.renderedWindowKey !== historyWindowKey(early)) historyView.renderWindowHistory(early);
       }
     }
     if (restored || early) {
@@ -3964,9 +3887,9 @@ async function resumeSessionInWorkspace(path: string, folder: string): Promise<v
     currentSessionPath = path;
     sessionHasMessages = false;
     if (!optimistic) {
-      renderedWindowKey = null;
-      historyWindow = null;
-      updateLoadOlderButton();
+      historyView.renderedWindowKey = null;
+      historyView.window = null;
+      historyView.updateLoadOlderButton();
     }
     await refreshSessions(true);
     historyLoaded = true;
@@ -4085,15 +4008,15 @@ async function performSwitchSession(path: string): Promise<boolean> {
     // instant switch: cached DOM (0ms) or prefetched/disk window, before RPC
     const prefetched = historyPrefetch?.take(path) ?? null;
     let restoredFromCache = false;
-    if (threadDomCache.has(path)) {
-      restoredFromCache = tryRestoreThreadFromCache(path);
+    if (historyView.threadDomCache.has(path)) {
+      restoredFromCache = historyView.tryRestoreThreadFromCache(path);
     }
-    let early: HistoryWindowState | null = restoredFromCache ? historyWindow : null;
+    let early: HistoryWindowState | null = restoredFromCache ? historyView.window : null;
     if (!restoredFromCache) {
       early = prefetched ?? (await fetchHistoryWindow(path));
       if (early) {
-        historyWindow = early;
-        if (renderedWindowKey !== historyWindowKey(early)) renderWindowHistory(early);
+        historyView.window = early;
+        if (historyView.renderedWindowKey !== historyWindowKey(early)) historyView.renderWindowHistory(early);
       }
     }
     if (restoredFromCache || early) {
@@ -4106,13 +4029,13 @@ async function performSwitchSession(path: string): Promise<boolean> {
     if (restoredFromCache) {
       // validate the cached DOM against the current file signature
       const fresh = prefetched ?? (await fetchHistoryWindow(path));
-      if (fresh && historyWindow && fresh.signature !== historyWindow.signature) {
-        historyWindow = fresh;
-        renderWindowHistory(fresh);
+      if (fresh && historyView.window && fresh.signature !== historyView.window.signature) {
+        historyView.window = fresh;
+        historyView.renderWindowHistory(fresh);
       } else if (fresh) {
-        historyWindow = fresh;
-        if (renderedState && renderedState.key === renderedWindowKey) {
-          renderedState.win = fresh;
+        historyView.window = fresh;
+        if (historyView.renderedState && historyView.renderedState.key === historyView.renderedWindowKey) {
+          historyView.renderedState.win = fresh;
         }
       }
     }
@@ -8287,7 +8210,7 @@ function renderHistory(
   const pendingDialog = inlineDialog?.el;
   trailingToolOutputs.clear();
   finishRunningAgenticBlocks();
-  renderedState = null;
+  historyView.renderedState = null;
   els.thread.textContent = "";
   activeAgenticBlock = null;
   agenticRunStartedAt = 0;
@@ -10124,15 +10047,15 @@ async function runSessionMutation(
     const forkText = options.prefillText
       ? (res.data as { text?: unknown } | undefined)?.text
       : undefined;
-    stashCurrentThread();
+    historyView.stashCurrentThread();
     currentSessionPath = null;
     refreshSessionNotificationOverride();
     renderNativeQueues([], []);
-    renderedState = null;
+    historyView.renderedState = null;
     els.thread.textContent = "";
-    renderedWindowKey = null;
-    historyWindow = null;
-    updateLoadOlderButton();
+    historyView.renderedWindowKey = null;
+    historyView.window = null;
+    historyView.updateLoadOlderButton();
     sessionHasMessages = false;
     historyLoaded = await refreshSessions(true);
     if (typeof forkText === "string" && forkText.trim()) {
@@ -10204,8 +10127,8 @@ async function navigateTreeTo(entryId: string): Promise<boolean> {
     appendSystemBox("warn", t("treeNavigateFailed"));
     return false;
   }
-  threadDomCache.delete(currentSessionPath ?? "");
-  renderedWindowKey = null;
+  historyView.threadDomCache.delete(currentSessionPath ?? "");
+  historyView.renderedWindowKey = null;
   await refreshSessions(true);
   return true;
 }
@@ -12123,7 +12046,7 @@ historyPrefetch = createHistoryPrefetch({
   getHistoryLimit: () => historyLimit,
   getCurrentSessionPath: () => currentSessionPath,
   getSessions: () => sessions,
-  hasThreadDomCache: (path) => threadDomCache.has(path),
+  hasThreadDomCache: (path) => historyView.threadDomCache.has(path),
 });
 sessionActions = createSessionActions({
   rpcRequest: (command, timeoutMs) => rpcRequest(command, undefined, timeoutMs),
@@ -12179,23 +12102,23 @@ sessionActions = createSessionActions({
   refreshSessions: () => refreshSessions(),
   pollSessionTitle: () => pollSessionTitle(),
   prepareDeleteCurrentView: (path) => {
-    threadDomCache.delete(path);
-    renderedState = null;
+    historyView.threadDomCache.delete(path);
+    historyView.renderedState = null;
     els.thread.textContent = "";
-    renderedWindowKey = null;
-    historyWindow = null;
-    updateLoadOlderButton();
+    historyView.renderedWindowKey = null;
+    historyView.window = null;
+    historyView.updateLoadOlderButton();
   },
   resetForNewSessionView: () => {
-    stashCurrentThread();
+    historyView.stashCurrentThread();
     currentSessionPath = null;
     refreshSessionNotificationOverride();
     renderNativeQueues([], []);
-    renderedState = null;
+    historyView.renderedState = null;
     els.thread.textContent = "";
-    renderedWindowKey = null;
-    historyWindow = null;
-    updateLoadOlderButton();
+    historyView.renderedWindowKey = null;
+    historyView.window = null;
+    historyView.updateLoadOlderButton();
     sessionHasMessages = false;
   },
   refreshSessionAfterDelete: () => {
