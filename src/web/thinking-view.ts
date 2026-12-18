@@ -9,6 +9,11 @@ import { t } from "./i18n.ts";
 import { renderMarkdown } from "./markdown.ts";
 import { thinkingPaintDecision } from "./thinking-render.ts";
 import type { WaitingCardParts } from "./waiting-response.ts";
+import {
+  LIVE_THINKING_KEY,
+  ThinkingExpansionState,
+  thinkingContentKey,
+} from "./thinking-state.ts";
 
 export interface ThinkingViewDeps {
   thread: HTMLElement;
@@ -84,13 +89,28 @@ export function createThinkingView(deps: ThinkingViewDeps): ThinkingView {
   const thinkingBodyPainted = new WeakMap<HTMLElement, string>();
   let thinkingAccum = "";
   let thinkingContentRendered = false;
-  // pi's setting is authoritative for a chat's initial state. The header action
-  // can override it for the currently displayed chat only.
-  let thinkingExpansionOverride: boolean | null = null;
-  let thinkingChatKey: string | null = null;
+  // Expansion state is remembered per chat/session, so switching views (which
+  // rebuilds the cards) restores the thinking the user had open.
+  const expansion = new ThinkingExpansionState();
+  const bodyKeys = new WeakMap<HTMLElement, string>();
+  let thinkingChatKey = "__default__";
 
   function thinkingBlocksExpandedByDefault(): boolean {
-    return thinkingExpansionOverride ?? false;
+    return expansion.blocksExpandedByDefault();
+  }
+
+  function expandedByDefaultForBody(body: HTMLElement): boolean {
+    return expansion.expandedByDefault(bodyKeys.get(body));
+  }
+
+  function rememberBodyState(body: HTMLElement, expanded: boolean): void {
+    expansion.remember(bodyKeys.get(body), expanded);
+  }
+
+  function rememberLiveThinkingKey(content: string): void {
+    if (!thinkingContentEl) return;
+    bodyKeys.set(thinkingContentEl, thinkingContentKey(content));
+    expansion.rememberLive(content);
   }
 
   function thinkingBodies(): HTMLElement[] {
@@ -159,8 +179,13 @@ export function createThinkingView(deps: ThinkingViewDeps): ThinkingView {
 
   /** Registers the raw text behind a thinking body (markdown is rendered on
    *  demand from it, so a collapsed block keeps the source without formatting). */
-  function bindThinkingBody(body: HTMLElement, source: () => string): void {
+  function bindThinkingBody(
+    body: HTMLElement,
+    source: () => string,
+    key?: string,
+  ): void {
     thinkingBodySources.set(body, source);
+    if (key) bodyKeys.set(body, key);
   }
 
   /** Formats one thinking body with markdown. A collapsed body is left
@@ -241,7 +266,10 @@ export function createThinkingView(deps: ThinkingViewDeps): ThinkingView {
   ): void {
     card.classList.add("thought-card");
     if (insideAgenticBlock) card.classList.add("agentic-thinking-member");
-    setBodyExpanded(body, insideAgenticBlock ? true : thinkingBlocksExpandedByDefault());
+    setBodyExpanded(
+      body,
+      insideAgenticBlock ? true : expandedByDefaultForBody(body),
+    );
   }
 
   function wireThinkingHead(head: HTMLElement, body: HTMLElement): void {
@@ -249,7 +277,9 @@ export function createThinkingView(deps: ThinkingViewDeps): ThinkingView {
     head.tabIndex = 0;
     const toggle = (): void => {
       if (body.closest(".agentic-thinking-card")) return;
-      setBodyExpanded(body, body.hidden);
+      const expanded = body.hidden;
+      setBodyExpanded(body, expanded);
+      rememberBodyState(body, expanded);
       updateBlocksButton();
     };
     head.addEventListener("click", toggle);
@@ -264,7 +294,7 @@ export function createThinkingView(deps: ThinkingViewDeps): ThinkingView {
     const key = deps.getChatKey();
     if (thinkingChatKey === key) return;
     thinkingChatKey = key;
-    thinkingExpansionOverride = null;
+    expansion.syncChat(key);
   }
 
   function resetStream(): void {
@@ -323,7 +353,7 @@ export function createThinkingView(deps: ThinkingViewDeps): ThinkingView {
       thinkingContentEl = document.createElement("div");
       thinkingContentEl.className = "thinking-content";
       thinkingRenderedLength = 0;
-      bindThinkingBody(thinkingContentEl, () => thinkingAccum);
+      bindThinkingBody(thinkingContentEl, () => thinkingAccum, LIVE_THINKING_KEY);
       activateThinkingCard(thinkingEl, thinkingContentEl, !!agenticBlock);
       if (!agenticBlock) wireThinkingHead(head, thinkingContentEl);
       thinkingEl.append(head, thinkingContentEl);
@@ -349,6 +379,7 @@ export function createThinkingView(deps: ThinkingViewDeps): ThinkingView {
     const content = thinkingAccum.trim();
     // A lazy body must not keep reading the global streaming accumulator: the
     // next thought resets it before the user may expand this completed card.
+    rememberLiveThinkingKey(content);
     if (thinkingContentEl) bindThinkingBody(thinkingContentEl, () => content);
     if (content) {
       // the final text is markdown too; a collapsed block is painted on expand
@@ -379,6 +410,7 @@ export function createThinkingView(deps: ThinkingViewDeps): ThinkingView {
     thinkingSpinnerEl?.remove();
     thinkingSpinnerEl = null;
     const content = thinkingAccum.trim();
+    rememberLiveThinkingKey(content);
     if (thinkingContentEl) bindThinkingBody(thinkingContentEl, () => content);
     if (content) {
       if (thinkingContentEl) renderThinkingBody(thinkingContentEl);
@@ -425,7 +457,7 @@ export function createThinkingView(deps: ThinkingViewDeps): ThinkingView {
     }
     const body = document.createElement("div");
     body.className = "thinking-content";
-    bindThinkingBody(body, () => content);
+    bindThinkingBody(body, () => content, thinkingContentKey(content));
     card.append(head, body);
     activateThinkingCard(card, body, insideAgenticBlock);
     if (!insideAgenticBlock) wireThinkingHead(head, body);
@@ -438,7 +470,7 @@ export function createThinkingView(deps: ThinkingViewDeps): ThinkingView {
     const { head } = makeThinkingHead(false);
     const body = document.createElement("div");
     body.className = "thinking-content";
-    bindThinkingBody(body, () => content);
+    bindThinkingBody(body, () => content, thinkingContentKey(content));
     const agenticBlock = deps.ensureLiveAgenticBlock();
     card.append(head, body);
     activateThinkingCard(card, body, !!agenticBlock);
@@ -466,7 +498,8 @@ export function createThinkingView(deps: ThinkingViewDeps): ThinkingView {
     thinkingTimerEl = timerEl;
     thinkingContentEl = contentEl;
     thinkingRenderedLength = 0;
-    if (thinkingContentEl) bindThinkingBody(thinkingContentEl, () => thinkingAccum);
+    if (thinkingContentEl)
+      bindThinkingBody(thinkingContentEl, () => thinkingAccum, LIVE_THINKING_KEY);
     const agenticBlock = deps.getAgenticThinking() ? deps.ensureLiveAgenticBlock() : null;
     if (agenticBlock && card.parentElement !== agenticBlock.body) {
       agenticBlock.body.appendChild(card);
@@ -503,7 +536,7 @@ export function createThinkingView(deps: ThinkingViewDeps): ThinkingView {
     const bodies = thinkingBodies();
     if (bodies.length === 0) return;
     const expand = bodies.some((body) => body.hidden);
-    thinkingExpansionOverride = expand;
+    expansion.toggleAllExpanded(expand);
     for (const body of bodies) setBodyExpanded(body, expand);
     updateBlocksButton();
   }
@@ -517,7 +550,12 @@ export function createThinkingView(deps: ThinkingViewDeps): ThinkingView {
     activateThinkingCard,
     wireThinkingHead,
     buildThinkingCard,
-    setBodyExpanded,
+    setBodyExpanded: (body, expanded) => {
+      // Public callers (collapse footer, agentic header) are user toggles;
+      // remember when the body has a content key so view rebuilds keep it.
+      setBodyExpanded(body, expanded);
+      rememberBodyState(body, expanded);
+    },
     updateBlocksButton,
     blocksExpandedByDefault: () => thinkingBlocksExpandedByDefault(),
     toggleAll,
