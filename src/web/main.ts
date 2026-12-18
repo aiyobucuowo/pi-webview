@@ -113,7 +113,6 @@ import { openFolderBrowser } from "./folder-browser.ts";
 import { renderSessionSidebar } from "./session-sidebar.ts";
 import { attachPreferencesListeners } from "./preferences-ui.ts";
 import {
-  commandArgument,
   createComposerCommands,
   showCommandListModal,
   type ComposerCommandsController,
@@ -128,6 +127,10 @@ import {
   type AttachmentsUiController,
 } from "./attachments-ui.ts";
 import { createSteeringUi, type SteeringUiController } from "./steering-ui.ts";
+import {
+  createComposerSend,
+  type ComposerSendController,
+} from "./composer-send.ts";
 import {
   createHistoryPrefetch,
   historyWindowKey,
@@ -293,11 +296,6 @@ import {
   refreshToolOutputPreviews,
   wrapToolOutputPreview,
 } from "./tool-output-preview.ts";
-import {
-  shouldAttachImplicitEditorContext,
-  shouldBlockUnverifiedSlashCommand,
-  slashCommandName,
-} from "./slash-commands.ts";
 import {
   editArgumentPairs,
   editArgumentPath,
@@ -9670,26 +9668,6 @@ function renderUserMessageStart(evt: RpcEvent): void {
   renderUserContent(message?.content, parseTs(message));
 }
 
-// Built-in pi TUI commands with NO piw counterpart: pi in RPC mode does not
-// execute them (the text would leak to the model), so the webview must not
-// send them as prompts or queue them in steering: only an informative line
-// in the chat (they work from the terminal).
-const TERMINAL_ONLY_COMMANDS = new Set([
-  "reload",
-  "login",
-  "logout",
-  "import",
-  "share",
-  "scoped-models",
-  "changelog",
-  "hotkeys",
-  "quit",
-  "llama",
-  "mcp",
-  "bug",
-]);
-
-let slashCommandSubmissionPending = false;
 
 /**
  * Sends a completed dictation segment through the same prompt/steering paths
@@ -9888,195 +9866,10 @@ async function runThinkingCommand(arg: string): Promise<void> {
   await sessionCommandActions?.runThinkingCommand(arg);
 }
 
+let composerSend: ComposerSendController | null = null;
+
 async function sendOrStop(): Promise<void> {
-  if (!transport || switchingSession || sessionLoading || piRestarting) return;
-  const attachments = attachmentsUi?.getAttachments() ?? [];
-  // /settings is the same special case as pi.dev TUI: opens the panel
-  // instead of sending the text to the model
-  if (els.input.value.trim().toLowerCase() === "/settings") {
-    if (els.settingsModal.hidden) settingsDialog?.open();
-    return;
-  }
-  const expandedTemplate = templates?.expandCommand(els.input.value);
-  if (expandedTemplate !== null && expandedTemplate !== undefined) {
-    els.input.value = expandedTemplate;
-    autogrowInput();
-  }
-  // Built-in pi TUI commands: the ones with a native UI action repeat that
-  // action (same code path as the GUI button); the terminal-only ones get
-  // the informative line above and are never sent to pi.
-  const commandName = slashCommandName(els.input.value);
-  if (commandName) {
-    if (TERMINAL_ONLY_COMMANDS.has(commandName)) {
-      appendSystemBox("warn", t("terminalOnlyCommands"));
-      return;
-    }
-    if (commandName === "compact") {
-      // same action as the compact UI button (context gauge)
-      els.input.value = "";
-      resetSlashComposerState();
-      resetInputHeight();
-      void startCompactionFromUi();
-      return;
-    }
-    if (commandName === "new") {
-      // same action as the "new session" button in the session box
-      els.input.value = "";
-      resetSlashComposerState();
-      resetInputHeight();
-      void startNewSession();
-      return;
-    }
-    if (commandName === "name") {
-      // same action as the rename in the session box (current session)
-      const name = els.input.value.trim().slice("/name".length).trim();
-      if (!name) {
-        appendSystemBox("warn", t("nameUsage"));
-        return;
-      }
-      els.input.value = "";
-      resetSlashComposerState();
-      resetInputHeight();
-      void applyCurrentSessionName(name);
-      return;
-    }
-    if (commandName === "fork") {
-      clearComposerForCommand();
-      void openForkPicker();
-      return;
-    }
-    if (commandName === "clone") {
-      clearComposerForCommand();
-      void runSessionMutation(rpc.clone(), "cloneCancelled");
-      return;
-    }
-    if (commandName === "tree") {
-      clearComposerForCommand();
-      void openTreeViewer();
-      return;
-    }
-    if (commandName === "resume") {
-      clearComposerForCommand();
-      setSidebarOpen(true);
-      els.sidebarSearch.focus();
-      return;
-    }
-    if (commandName === "copy") {
-      clearComposerForCommand();
-      void copyLastAssistantMessage();
-      return;
-    }
-    if (commandName === "session") {
-      clearComposerForCommand();
-      void showSessionInfo();
-      return;
-    }
-    if (commandName === "export") {
-      const arg = commandArgument(els.input.value, "export");
-      clearComposerForCommand();
-      void exportSession(arg);
-      return;
-    }
-    if (commandName === "model") {
-      const arg = commandArgument(els.input.value, "model");
-      clearComposerForCommand();
-      void runModelCommand(arg);
-      return;
-    }
-    if (commandName === "thinking") {
-      const arg = commandArgument(els.input.value, "thinking");
-      clearComposerForCommand();
-      void runThinkingCommand(arg);
-      return;
-    }
-    if (commandName === "trust") {
-      clearComposerForCommand();
-      els.trust.click();
-      return;
-    }
-  }
-  let extensionCommand = isExtensionSlashCommand(els.input.value);
-  if (commandName && !extensionCommand) {
-    if (slashCommandSubmissionPending) return;
-    slashCommandSubmissionPending = true;
-    const submittedText = els.input.value;
-    let commandListAvailable = false;
-    try {
-      commandListAvailable = await fetchSlashCommands();
-    } finally {
-      slashCommandSubmissionPending = false;
-    }
-    // Do not submit a command that the user changed while get_commands was in flight.
-    if (els.input.value !== submittedText) return;
-    extensionCommand = isExtensionSlashCommand(submittedText);
-    // Fail closed: without pi's authoritative command list, a real extension
-    // command could otherwise be mistaken for steering and leak to the model.
-    if (
-      shouldBlockUnverifiedSlashCommand({
-        commandName,
-        isExtensionCommand: extensionCommand,
-        commandListAvailable,
-      })
-    ) {
-      appendSystemBox("warn", t("extensionCommandsUnavailable"));
-      return;
-    }
-  }
-  // Extension commands always go through prompt so pi can execute them
-  // immediately. Every other message submitted while busy is handed to pi's
-  // native steering queue right now; the webview never delays delivery.
-  if ((working || compacting) && !extensionCommand) {
-    submitSteering();
-    return;
-  }
-  const text = els.input.value.trim();
-  if (!text && attachments.length === 0) return;
-  // Mark a real prompt immediately instead of waiting for the session list to
-  // be refreshed. This prevents an in-flight first message from making the
-  // current session look empty during a workspace change. Extension commands
-  // do not become conversation messages by themselves.
-  if (!extensionCommand) sessionHasMessages = true;
-  if (text) pushMessageHistory(text);
-  const imageAtts = modelSupportsVision
-    ? attachments.filter((a) => a.mimeType.startsWith("image/") && a.dataBase64)
-    : [];
-  const fileAtts = attachments.filter((a) => !imageAtts.includes(a));
-  const inlineImages = imageAtts.map((a) => ({
-    type: "image" as const,
-    data: a.dataBase64!,
-    mimeType: a.mimeType,
-  }));
-  const fileMentions = fileAtts.map((a) => `[attachment: ${a.path}]`);
-  const visibleMessage = [text, ...fileMentions].filter(Boolean).join("\n\n");
-  // pi recognizes extension commands from their command text. Appending the
-  // editor-selection transport block makes a valid command a normal model
-  // prompt, so commands must be sent without implicit editor context.
-  const message = shouldAttachImplicitEditorContext(extensionCommand)
-    ? attachVisibleContext(visibleMessage)
-    : visibleMessage;
-  // Direct prompts are rendered from pi's message_start event, not
-  // optimistically. Extension commands do not emit a user message, so keep
-  // their invocation visible without creating a queue or delivery tracker.
-  if (extensionCommand) {
-    renderUserContent([{ type: "text", text: message }, ...inlineImages]);
-  }
-  transport.send({
-    channel: "rpc",
-    payload: rpc.prompt(
-      message,
-      inlineImages.length > 0 ? { images: inlineImages } : undefined,
-    ),
-  });
-  // turn_start will arm the provider wait at the authoritative boundary.
-  // Advertised extension commands are handled immediately by pi, even while
-  // busy; unmatched slash-prefixed text remains an ordinary prompt.
-  // message_start renders accepted user prompts at the authoritative boundary.
-  scrollToBottom(true);
-  els.input.value = "";
-  resetSlashComposerState();
-  resetInputHeight();
-  clearAttachments();
-  els.input.focus();
+  await composerSend?.sendOrStop();
 }
 
 // Steering queue panel/tracker live in steering-ui.ts.
@@ -10626,6 +10419,49 @@ steeringUi = createSteeringUi({
   autogrowInput: () => autogrowInput(),
   scrollToBottom: (force) => scrollToBottom(force),
   getMessageHistoryLength: () => messageHistory.length,
+});
+composerSend = createComposerSend({
+  input: els.input,
+  isBlocked: () => !transport || switchingSession || sessionLoading || piRestarting,
+  getAttachments: () => attachmentsUi?.getAttachments() ?? [],
+  clearAttachments: () => clearAttachments(),
+  getModelSupportsVision: () => modelSupportsVision,
+  expandTemplate: (input) => templates?.expandCommand(input),
+  resetInputHeight: () => resetInputHeight(),
+  autogrowInput: () => autogrowInput(),
+  scrollToBottom: (force) => scrollToBottom(force),
+  isSettingsOpen: () => !els.settingsModal.hidden,
+  openSettings: () => settingsDialog?.open(),
+  resetSlashComposerState: () => resetSlashComposerState(),
+  clearComposerForCommand: () => clearComposerForCommand(),
+  isExtensionCommand: (input) => isExtensionSlashCommand(input),
+  fetchSlashCommands: () => fetchSlashCommands(),
+  startCompaction: () => void startCompactionFromUi(),
+  startNewSession: () => void startNewSession(),
+  applyCurrentSessionName: (name) => applyCurrentSessionName(name),
+  openForkPicker: () => void openForkPicker(),
+  cloneSession: () => void runSessionMutation(rpc.clone(), "cloneCancelled"),
+  openTreeViewer: () => void openTreeViewer(),
+  setSidebarOpen: (open) => setSidebarOpen(open),
+  focusSidebarSearch: () => els.sidebarSearch.focus(),
+  copyLastAssistantMessage: () => copyLastAssistantMessage(),
+  showSessionInfo: () => showSessionInfo(),
+  exportSession: (arg) => exportSession(arg),
+  runModelCommand: (arg) => runModelCommand(arg),
+  runThinkingCommand: (arg) => runThinkingCommand(arg),
+  clickTrust: () => els.trust.click(),
+  submitSteering: () => submitSteering(),
+  setSessionHasMessages: (value) => {
+    sessionHasMessages = value;
+  },
+  pushMessageHistory: (text) => pushMessageHistory(text),
+  attachVisibleContext: (message) => attachVisibleContext(message),
+  renderUserContent: (content) => renderUserContent(content),
+  appendSystemBox: (kind, text) => appendSystemBox(kind, text),
+  shouldSteer: () => working || compacting,
+  sendPrompt: (command) => {
+    transport?.send({ channel: "rpc", payload: command });
+  },
 });
 sessionCommandActions = createSessionCommandActions({
   request: (command, timeoutMs) => rpcRequest(command, undefined, timeoutMs),

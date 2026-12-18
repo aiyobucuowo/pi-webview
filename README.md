@@ -33,6 +33,7 @@ This fork is trimmed down to the browser use case and restyled:
   `history-window.ts`, `history-controller.ts`, `user-rail-controller.ts`,
   `composer-commands.ts`, `session-tree-viewer.ts`,
   `session-command-actions.ts`, `attachments-ui.ts`, `steering-ui.ts`,
+  `composer-send.ts`,
   `child-session-bar.ts`,
   `child-session-viewer.ts`, `message-timestamps.ts`, `file-panel.ts`,
   `file-tabs.ts`, `templates.ts`.
