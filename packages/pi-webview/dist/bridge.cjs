@@ -7955,6 +7955,14 @@ var MIME = {
   ".map": "application/json",
   ".wasm": "application/wasm"
 };
+function webUiVersion(root) {
+  try {
+    const stat2 = (0, import_node_fs18.statSync)((0, import_node_path16.join)(root, "index.html"));
+    return `${Math.trunc(stat2.mtimeMs)}-${stat2.size}`;
+  } catch {
+    return "";
+  }
+}
 function serveStatic(root, req, res) {
   let url;
   let pathname;
@@ -8180,7 +8188,8 @@ function main() {
         JSON.stringify({
           product: "pi-webview",
           protocolVersion: 1,
-          wsUrl: `${wsProtocol}://${authority}?token=${token}`
+          wsUrl: `${wsProtocol}://${authority}?token=${token}`,
+          ...opts.serve ? { uiVersion: webUiVersion(opts.serve) } : {}
         })
       );
       return;

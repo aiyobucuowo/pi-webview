@@ -596,6 +596,8 @@ function browserConnectionMessage(error: unknown): string {
     : t("browserConnectionUnknown");
 }
 
+let loadedUiVersion: string | null = null;
+
 async function resolveBridgeUrl(): Promise<string | null> {
   if (runtime.isBrowserExtension) {
     try {
@@ -622,7 +624,16 @@ async function resolveBridgeUrl(): Promise<string | null> {
       : "/bridge-config.json";
     const res = await fetch(configUrl, { cache: "no-store" });
     if (res.ok) {
-      const cfg = (await res.json()) as { wsUrl?: string };
+      const cfg = (await res.json()) as { wsUrl?: string; uiVersion?: string };
+      if (cfg.uiVersion) {
+        if (loadedUiVersion === null) loadedUiVersion = cfg.uiVersion;
+        else if (loadedUiVersion !== cfg.uiVersion) {
+          // The bridge was restarted with a rebuilt frontend: load the new
+          // bundle instead of reconnecting with stale JS after a deploy.
+          location.reload();
+          return null;
+        }
+      }
       if (cfg.wsUrl) url = cfg.wsUrl;
     }
   } catch {

@@ -236,6 +236,15 @@ const MIME: Record<string, string> = {
   ".wasm": "application/wasm",
 };
 
+function webUiVersion(root: string): string {
+  try {
+    const stat = statSync(join(root, "index.html"));
+    return `${Math.trunc(stat.mtimeMs)}-${stat.size}`;
+  } catch {
+    return "";
+  }
+}
+
 function serveStatic(root: string, req: IncomingMessage, res: ServerResponse): void {
   let url: URL;
   let pathname: string;
@@ -537,6 +546,7 @@ function main(): void {
           product: "pi-webview",
           protocolVersion: 1,
           wsUrl: `${wsProtocol}://${authority}?token=${token}`,
+          ...(opts.serve ? { uiVersion: webUiVersion(opts.serve) } : {}),
         }),
       );
       return;
