@@ -104,7 +104,12 @@ export function createThinkingView(deps: ThinkingViewDeps): ThinkingView {
   }
 
   function rememberBodyState(body: HTMLElement, expanded: boolean): void {
-    expansion.remember(bodyKeys.get(body), expanded);
+    const key = bodyKeys.get(body);
+    if (key) expansion.remember(key, expanded);
+    // Agentic blocks have no content hash: remember their toggle as the chat
+    // default so replayed blocks reopen with the same visibility.
+    else if (body.classList.contains("agentic-thinking-body"))
+      expansion.setExpansionOverride(expanded);
   }
 
   function rememberLiveThinkingKey(content: string): void {

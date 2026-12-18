@@ -45,6 +45,14 @@ test("live thinking choice transfers to the final content key", () => {
   assert.equal(state.expandedByDefault(thinkingContentKey("finished thought")), true);
 });
 
+test("setExpansionOverride keeps individual overrides intact", () => {
+  const state = new ThinkingExpansionState();
+  state.remember("one", true);
+  state.setExpansionOverride(false);
+  assert.equal(state.blocksExpandedByDefault(), false);
+  assert.equal(state.expandedByDefault("one"), true);
+});
+
 test("content keys are stable and distinguish different text", () => {
   assert.equal(thinkingContentKey("abc"), thinkingContentKey("abc"));
   assert.notEqual(thinkingContentKey("abc"), thinkingContentKey("abd"));

@@ -65,6 +65,10 @@ export class ThinkingExpansionState {
     return;
   }
 
+  setExpansionOverride(expand: boolean): void {
+    this.current().expansionOverride = expand;
+  }
+
   toggleAllExpanded(expand: boolean): void {
     const state = this.current();
     state.expansionOverride = expand;
