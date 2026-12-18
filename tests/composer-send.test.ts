@@ -38,11 +38,21 @@ function harness(overrides: Partial<ComposerSendDeps> = {}) {
     openTreeViewer: () => calls.push("tree"),
     setSidebarOpen: () => {},
     focusSidebarSearch: () => calls.push("focusSearch"),
-    copyLastAssistantMessage: async () => calls.push("copy"),
-    showSessionInfo: async () => calls.push("info"),
-    exportSession: async (arg) => calls.push(`export:${arg}`),
-    runModelCommand: async (arg) => calls.push(`model:${arg}`),
-    runThinkingCommand: async (arg) => calls.push(`thinking:${arg}`),
+    copyLastAssistantMessage: async () => {
+      calls.push("copy");
+    },
+    showSessionInfo: async () => {
+      calls.push("info");
+    },
+    exportSession: async (arg) => {
+      calls.push(`export:${arg}`);
+    },
+    runModelCommand: async (arg) => {
+      calls.push(`model:${arg}`);
+    },
+    runThinkingCommand: async (arg) => {
+      calls.push(`thinking:${arg}`);
+    },
     clickTrust: () => calls.push("trust"),
     submitSteering: () => calls.push("steer"),
     setSessionHasMessages: (value) => calls.push(`hasMessages:${value}`),
