@@ -27,7 +27,6 @@ export interface SessionActionsDeps {
   isSessionEmpty: () => boolean;
   isNewSession: (session?: SessionInfo) => boolean;
   sessionLabel: (session: SessionInfo) => string;
-  hasCjk: (text: string) => boolean;
   getRuntimeMode: () => "standalone" | "browser-extension" | "vscode" | "ide";
   isPersistentSession: () => boolean;
   isSwitchingSession: () => boolean;
@@ -146,13 +145,13 @@ export function createSessionActions(
     const cur = deps.getSessions().find((candidate) => candidate.path === currentPath);
     if (cur) deps.updateSessionNameLocally(cur.path, newName);
     deps.populateSessionMenu();
-    void deps.refreshSessionTitle();
+    await deps.refreshSessionTitle();
   }
 
   async function renameSessionFlow(path: string): Promise<void> {
     const s = deps.getSessions().find((candidate) => candidate.path === path);
     if (!s) return;
-    const initial = s.name && !deps.hasCjk(s.name) ? s.name : deps.sessionLabel(s);
+    const initial = s.name?.trim() ? s.name : deps.sessionLabel(s);
     const next = await showPrompt(initial, t("renameSession"));
     if (next === null) return;
     const newName = next.trim();

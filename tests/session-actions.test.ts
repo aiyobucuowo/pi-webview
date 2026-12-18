@@ -29,7 +29,6 @@ function harness(overrides: Partial<SessionActionsDeps> = {}) {
     isSessionEmpty: () => false,
     isNewSession: (session) => !session || !session.messageCount,
     sessionLabel: (session) => session.name ?? session.path,
-    hasCjk: () => false,
     getRuntimeMode: () => "standalone",
     isPersistentSession: () => false,
     isSwitchingSession: () => false,

@@ -106,8 +106,8 @@ import {
 import {
   createSessionItemText,
   filterSessions,
-  sessionDirectoryName,
 } from "./session-picker.ts";
+import { sessionLabel } from "./session-labels.ts";
 import { thinkingPaintDecision } from "./thinking-render.ts";
 import { openFolderBrowser } from "./folder-browser.ts";
 import { renderSessionSidebar } from "./session-sidebar.ts";
@@ -2352,31 +2352,8 @@ let workspaceLabel = "";
 let workspacePath: string | null = null;
 let filterMode: "folder" | "all" = "folder";
 
-// Auto-generated names (pi-spark) can come out in CJK even with Italian
-// prompts: in that case we prefer the first message.
-function hasCjk(text: string): boolean {
-  return /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/.test(text);
-}
-
-function sessionLabel(s: SessionInfo): string {
-  if (s.name && !hasCjk(s.name)) return s.name;
-  if (s.firstMessage) {
-    const oneLine = s.firstMessage.replace(/\s+/g, " ");
-    return oneLine.length > 48 ? oneLine.slice(0, 48) + "…" : oneLine;
-  }
-  const cwd = sessionDirectoryName(s.cwd);
-  const activity = s.lastActivity ?? s.mtime;
-  const date = activity
-    ? new Date(activity).toLocaleDateString(currentLocale === "it" ? "it-IT" : "en-US")
-    : "";
-  const base = [cwd, date].filter(Boolean).join(" · ");
-  return base || (s.path.split(/[\\/]/).pop() ?? s.path);
-}
-
 function sessionDisplayLabel(s: SessionInfo): string {
-  return isNewSession(s) && (!s.name || hasCjk(s.name))
-    ? t("newSession")
-    : sessionLabel(s);
+  return isNewSession(s) && !s.name?.trim() ? t("newSession") : sessionLabel(s);
 }
 
 // relative time like in the pi /resume selector ("now", "22m", "2h", "3d")
@@ -10599,7 +10576,6 @@ sessionActions = createSessionActions({
   isSessionEmpty: () => !sessionHasMessages,
   isNewSession: (session) => isNewSession(session),
   sessionLabel: (session) => sessionLabel(session),
-  hasCjk: (text) => hasCjk(text),
   getRuntimeMode: () => runtime.mode,
   isPersistentSession: () => persistentSession,
   isSwitchingSession: () => switchingSession,
