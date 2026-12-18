@@ -2280,6 +2280,79 @@ els.sidebarSessions.addEventListener("click", (e) => {
   }
 });
 
+function reorderOpenWorkspace(from: string, to: string, after: boolean): void {
+  if (!from || !to || samePath(from, to)) return;
+  const fromIndex = openWorkspaces.findIndex((entry) => samePath(entry, from));
+  if (fromIndex < 0) return;
+  const next = [...openWorkspaces];
+  const [moved] = next.splice(fromIndex, 1);
+  if (!moved) return;
+  const targetIndex = next.findIndex((entry) => samePath(entry, to));
+  if (targetIndex < 0) return;
+  next.splice(after ? targetIndex + 1 : targetIndex, 0, moved);
+  openWorkspaces = next;
+  persistWebviewConfig({ openWorkspaces });
+  populateSessionMenu();
+}
+
+let draggingWorkspace: string | null = null;
+function clearWorkspaceDropIndicators(): void {
+  for (const group of els.sidebarSessions.querySelectorAll<HTMLElement>(
+    ".sidebar-group.dragging, .sidebar-group.drag-over-before, .sidebar-group.drag-over-after",
+  )) {
+    group.classList.remove("dragging", "drag-over-before", "drag-over-after");
+  }
+}
+els.sidebarSessions.addEventListener("dragstart", (event) => {
+  const target = event.target as HTMLElement | null;
+  const group = target?.closest<HTMLElement>(".sidebar-group");
+  const key = group?.dataset.group;
+  if (!group || !key) return;
+  draggingWorkspace = key;
+  group.classList.add("dragging");
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", key);
+  }
+});
+els.sidebarSessions.addEventListener("dragover", (event) => {
+  if (!draggingWorkspace) return;
+  const target = event.target as HTMLElement | null;
+  const group = target?.closest<HTMLElement>(".sidebar-group");
+  if (!group) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+  for (const other of els.sidebarSessions.querySelectorAll<HTMLElement>(
+    ".sidebar-group.drag-over-before, .sidebar-group.drag-over-after",
+  )) {
+    other.classList.remove("drag-over-before", "drag-over-after");
+  }
+  if (group.dataset.group === draggingWorkspace) return;
+  const rect = group.getBoundingClientRect();
+  group.classList.add(
+    event.clientY >= rect.top + rect.height / 2
+      ? "drag-over-after"
+      : "drag-over-before",
+  );
+});
+els.sidebarSessions.addEventListener("drop", (event) => {
+  if (!draggingWorkspace) return;
+  const target = event.target as HTMLElement | null;
+  const group = target?.closest<HTMLElement>(".sidebar-group");
+  const to = group?.dataset.group;
+  if (!group || !to) return;
+  event.preventDefault();
+  const after = group.classList.contains("drag-over-after");
+  const from = draggingWorkspace;
+  clearWorkspaceDropIndicators();
+  draggingWorkspace = null;
+  reorderOpenWorkspace(from, to, after);
+});
+els.sidebarSessions.addEventListener("dragend", () => {
+  clearWorkspaceDropIndicators();
+  draggingWorkspace = null;
+});
+
 els.sidebarSearch.addEventListener("input", () => sidebarSearch?.handleInput());
 els.sidebarSearchCategory.addEventListener("change", () =>
   sidebarSearch?.handleCategoryChange(),
@@ -3168,6 +3241,7 @@ function populateSidebar(): void {
     icons: { pencil: pencilIcon(), trash: trashIcon() },
     expandedGroups,
     openWorkspaces: new Set(openWorkspaces),
+    workspaceOrder: openWorkspaces,
     runtimeStatus: (session) => runtimeStatusFor(session),
   });
 }
@@ -4632,6 +4706,7 @@ function createAgenticBlock(before?: HTMLElement | null, live = false): AgenticB
   const body = document.createElement("div");
   body.className = "agentic-thinking-body";
   const toggle = (): void => {
+    cancelPendingFollow();
     setThinkingBodyExpanded(body, body.hidden);
     updateThinkingBlocksButton();
   };
@@ -4862,6 +4937,7 @@ const thinkingView = createThinkingView({
     }
   },
   refreshWaitingTimerForBody: (body) => waitingResponse.refreshTimerForBody(body),
+  cancelAutoFollow: () => cancelPendingFollow(),
   scrollToBottom: () => scrollToBottom(),
 });
 
@@ -9443,6 +9519,7 @@ configureCollapseFooterUi({
   updateThinkingBlocksButton,
   observeToolOutputPreviews,
   discardToolOutputPreviews,
+  cancelAutoFollow: () => cancelPendingFollow(),
   scrollToBottom,
 });
 observeChatBlocks(els.thread);

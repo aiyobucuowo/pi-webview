@@ -59,7 +59,7 @@ Do not invent scripts that are not in `package.json`.
   `session-labels.ts`, `code-view.ts`, `presented-ui.ts`,
   `compaction-controller.ts`, `history-renderer.ts`, `session-content.ts`,
   `startup-banner.ts`, `waiting-response.ts`, `thinking-view.ts`, `thinking-state.ts`,
-  `session-view-store.ts`, `live-clock.ts`,
+  `session-view-store.ts`, `live-clock.ts`, `collapse-footer-ui.ts`,
   `child-session-viewer.ts`,
   `child-session-bar.ts`, `message-timestamps.ts`, `history-window.ts`,
   `file-panel.ts`, `file-tabs.ts`, `templates.ts`,
@@ -109,10 +109,11 @@ Do not invent scripts that are not in `package.json`.
   stream); the client routes background events into `session-view-store.ts`
   (per-session scroll, notices, notifications) and preserves thinking expansion
   per session.
-- **Workspaces**: the sidebar shows an `openWorkspaces` whitelist. Opening a
-  folder only adds it to the whitelist; per-group `＋` starts a new session in
-  that workspace, `✕` closes it. The active workspace is the folder of the
-  current session.
+- **Workspaces**: the sidebar shows an `openWorkspaces` whitelist in stable
+  configured order. Opening a folder only appends to the whitelist; per-group
+  `＋` starts a new session in that workspace, `✕` closes it. Workspace groups
+  are drag-reorderable and never move automatically when the active session
+  changes. The active workspace is the folder of the current session.
 - **Files**: workspace/folder browser and file panel read the **server**
   filesystem via bridge requests (workspace-confined with realpath checks).
   Browser attachments are read client-side and uploaded as base64 to the

@@ -30,6 +30,7 @@ export interface ThinkingViewDeps {
   setToolTimersForBody: (body: HTMLElement, expanded: boolean) => void;
   syncCollapseFooterForBody: (body: HTMLElement, expanded: boolean) => void;
   refreshWaitingTimerForBody: (body: HTMLElement) => void;
+  cancelAutoFollow?: () => void;
   scrollToBottom: () => void;
 }
 
@@ -298,6 +299,7 @@ export function createThinkingView(deps: ThinkingViewDeps): ThinkingView {
     head.tabIndex = 0;
     const toggle = (): void => {
       if (body.closest(".agentic-thinking-card")) return;
+      deps.cancelAutoFollow?.();
       const expanded = body.hidden;
       setBodyExpanded(body, expanded);
       rememberBodyState(body, expanded);
@@ -568,6 +570,7 @@ export function createThinkingView(deps: ThinkingViewDeps): ThinkingView {
   function toggleAll(): void {
     const bodies = thinkingBodies();
     if (bodies.length === 0) return;
+    deps.cancelAutoFollow?.();
     const expand = bodies.some((body) => body.hidden);
     expansion.toggleAllExpanded(expand);
     for (const body of bodies) setBodyExpanded(body, expand);

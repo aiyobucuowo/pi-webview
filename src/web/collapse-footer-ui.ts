@@ -12,6 +12,7 @@ export interface CollapseFooterUiDeps {
   updateThinkingBlocksButton(): void;
   observeToolOutputPreviews(root: Node): void;
   discardToolOutputPreviews(node: Node): void;
+  cancelAutoFollow?: () => void;
   scrollToBottom(): void;
 }
 let deps: CollapseFooterUiDeps | undefined;
@@ -259,6 +260,7 @@ export function enhanceCollapsible(root: HTMLElement): void {
   };
   collapseFooterBindings.set(root, binding);
   const collapseFromFooter = (): void => {
+    deps?.cancelAutoFollow?.();
     binding.footer.hidden = true;
     binding.collapse();
     binding.header.focus({ preventScroll: true });

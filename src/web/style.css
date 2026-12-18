@@ -441,6 +441,18 @@ body:not(.sidebar-open) .sidebar-resizer {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.sidebar-group-head[draggable="true"] {
+  cursor: grab;
+}
+.sidebar-group.dragging {
+  opacity: 0.45;
+}
+.sidebar-group.drag-over-before {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+.sidebar-group.drag-over-after {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
 .sidebar-group-head {
   display: flex;
   align-items: center;
@@ -2994,6 +3006,14 @@ header {
 .thinking-content code,
 .thinking-content .code-block pre {
   font-style: normal;
+}
+/* The bottom collapse control of an expanded thought stays reachable while
+   long/streaming reasoning grows below the viewport. */
+.thinking-content > .collapse-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: var(--bg);
 }
 
 .spinner {

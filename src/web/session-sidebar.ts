@@ -37,6 +37,8 @@ export interface SessionSidebarRenderOptions {
   expandedGroups: ReadonlySet<string>;
   /** workspace keys (cwd) currently open (whitelist) */
   openWorkspaces: ReadonlySet<string>;
+  /** stable display order of open workspace groups (drag-reorderable) */
+  workspaceOrder?: ReadonlyArray<string>;
   /** live runtime state from bridge session hosts */
   runtimeStatus?: (session: SessionInfo) => "working" | "compacting" | undefined;
 }
@@ -56,6 +58,25 @@ export function resolveWorkspaceKey(
     if (samePath(candidate, key)) return candidate;
   }
   return null;
+}
+
+export function orderWorkspaceKeys(
+  keys: ReadonlyArray<string>,
+  order: ReadonlyArray<string>,
+): string[] {
+  const remaining = new Set(keys);
+  const ordered: string[] = [];
+  for (const candidate of order) {
+    if (!remaining.has(candidate)) continue;
+    ordered.push(candidate);
+    remaining.delete(candidate);
+  }
+  for (const key of keys) {
+    if (!remaining.has(key)) continue;
+    ordered.push(key);
+    remaining.delete(key);
+  }
+  return ordered;
 }
 
 export function renderSessionSidebar(opts: SessionSidebarRenderOptions): void {
@@ -129,7 +150,12 @@ export function renderSessionSidebar(opts: SessionSidebarRenderOptions): void {
     return;
   }
 
-  for (const [key, items] of groups) {
+  const orderedKeys = orderWorkspaceKeys(
+    [...groups.keys()],
+    opts.workspaceOrder ?? [...opts.openWorkspaces],
+  );
+  for (const key of orderedKeys) {
+    const items = groups.get(key) ?? [];
     const name = sessionDirectoryName(key) || "…";
     const isCurrent = !!opts.workspacePath && !!key && samePath(key, opts.workspacePath);
     // searching always reveals matching groups
@@ -140,6 +166,8 @@ export function renderSessionSidebar(opts: SessionSidebarRenderOptions): void {
 
     const head = document.createElement("div");
     head.className = "sidebar-group-head";
+    head.dataset.group = key;
+    head.draggable = !!key;
     head.classList.toggle("active-workspace", isCurrent);
     const toggle = document.createElement("button");
     toggle.type = "button";
