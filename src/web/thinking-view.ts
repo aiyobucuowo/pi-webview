@@ -67,6 +67,7 @@ export interface ThinkingView {
   flushContentRender(): void;
   isContentRendered(): boolean;
   setContentRendered(value: boolean): void;
+  setSnapshotThinkingClock(startedAt: number, endedAt?: number): void;
   finalizeThinking(content: string, aborted: boolean): void;
   markAborted(): void;
   promoteWaiting(parts: WaitingCardParts): void;
@@ -79,6 +80,9 @@ export function createThinkingView(deps: ThinkingViewDeps): ThinkingView {
   let thinkingSpinnerEl: HTMLElement | null = null;
   let thinkingTimerEl: HTMLElement | null = null;
   let thinkingStartedAt = 0;
+  let thinkingEndedAt = 0;
+  let snapshotThinkingStart: number | null = null;
+  let snapshotThinkingEnd: number | null = null;
   let thinkingTimer: ReturnType<typeof setInterval> | null = null;
   let thinkingRenderFrame: number | null = null;
   let thinkingRenderedLength = 0;
@@ -157,7 +161,8 @@ export function createThinkingView(deps: ThinkingViewDeps): ThinkingView {
   function updateThinkingTimer(now = performance.now()): void {
     if (!thinkingTimerEl || thinkingStartedAt <= 0) return;
     if (thinkingTimerEl.closest<HTMLElement>(".agentic-thinking-body")?.hidden) return;
-    const secs = Math.max(0, Math.floor((now - thinkingStartedAt) / 1000));
+    const effective = thinkingEndedAt > 0 ? Math.min(now, thinkingEndedAt) : now;
+    const secs = Math.max(0, Math.floor((effective - thinkingStartedAt) / 1000));
     const value = `${secs}s`;
     if (thinkingTimerEl.textContent !== value) thinkingTimerEl.textContent = value;
   }
@@ -177,7 +182,9 @@ export function createThinkingView(deps: ThinkingViewDeps): ThinkingView {
       thinkingTimer = null;
     }
     if (thinkingTimerEl && thinkingStartedAt > 0) {
-      const secs = Math.max(1, Math.floor((performance.now() - thinkingStartedAt) / 1000));
+      const now = performance.now();
+      const effective = thinkingEndedAt > 0 ? Math.min(now, thinkingEndedAt) : now;
+      const secs = Math.max(1, Math.floor((effective - thinkingStartedAt) / 1000));
       thinkingTimerEl.textContent = `${secs}s`;
     }
   }
@@ -316,6 +323,9 @@ export function createThinkingView(deps: ThinkingViewDeps): ThinkingView {
       thinkingRenderFrame = null;
     }
     thinkingStartedAt = 0;
+    thinkingEndedAt = 0;
+    snapshotThinkingStart = null;
+    snapshotThinkingEnd = null;
     thinkingAccum = "";
     thinkingRenderedLength = 0;
     thinkingContentRendered = false;
@@ -368,7 +378,12 @@ export function createThinkingView(deps: ThinkingViewDeps): ThinkingView {
       if (!agenticBlock) {
         deps.applyToolChain(); // first thinking block: evaluate the 3px gap with the previous one
       }
-      startThinkingTimer();
+      const replayStart = snapshotThinkingStart;
+      const replayEnd = snapshotThinkingEnd;
+      snapshotThinkingStart = null;
+      snapshotThinkingEnd = null;
+      thinkingEndedAt = replayEnd ?? 0;
+      startThinkingTimer(replayStart ?? performance.now());
       deps.scrollToBottom();
     }
     return thinkingEl as HTMLElement;
@@ -503,6 +518,7 @@ export function createThinkingView(deps: ThinkingViewDeps): ThinkingView {
     thinkingTimerEl = timerEl;
     thinkingContentEl = contentEl;
     thinkingRenderedLength = 0;
+    thinkingEndedAt = 0;
     if (thinkingContentEl)
       bindThinkingBody(thinkingContentEl, () => thinkingAccum, LIVE_THINKING_KEY);
     const agenticBlock = deps.getAgenticThinking() ? deps.ensureLiveAgenticBlock() : null;
@@ -532,6 +548,9 @@ export function createThinkingView(deps: ThinkingViewDeps): ThinkingView {
     thinkingSpinnerEl = null;
     thinkingTimerEl = null;
     thinkingStartedAt = 0;
+    thinkingEndedAt = 0;
+    snapshotThinkingStart = null;
+    snapshotThinkingEnd = null;
     thinkingAccum = "";
     thinkingRenderedLength = 0;
     thinkingContentRendered = true;
@@ -544,6 +563,11 @@ export function createThinkingView(deps: ThinkingViewDeps): ThinkingView {
     expansion.toggleAllExpanded(expand);
     for (const body of bodies) setBodyExpanded(body, expand);
     updateBlocksButton();
+  }
+
+  function setSnapshotThinkingClock(startedAt: number, endedAt?: number): void {
+    snapshotThinkingStart = startedAt;
+    snapshotThinkingEnd = endedAt ?? null;
   }
 
   return {
@@ -573,6 +597,7 @@ export function createThinkingView(deps: ThinkingViewDeps): ThinkingView {
     setContentRendered: (value) => {
       thinkingContentRendered = value;
     },
+    setSnapshotThinkingClock,
     finalizeThinking,
     markAborted,
     promoteWaiting,

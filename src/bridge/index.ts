@@ -788,6 +788,7 @@ function main(): void {
               reindexHost(host, previousPath, previousId);
             } else if (command === "get_messages") {
               event.live = host.live.snapshot();
+              event.liveClock = host.live.clock();
             } else if (
               (command === "switch_session" || command === "new_session") &&
               !data?.cancelled

@@ -96,8 +96,11 @@ Do not invent scripts that are not in `package.json`.
   to replace its runtime (pi's `switch_session` aborts the active turn). Each
   host keeps a `PersistentSession` live snapshot, broadcasts
   `sessionRuntime` (`working`/`compacting`/`idle`) to all clients and includes
-  `get_messages.live` for reattached views. Multiple sockets can view the same
-  host; idle hosts are parked briefly and busy hosts stay alive without viewers.
+  `get_messages.live` plus absolute `liveClock` timestamps for reattached views
+  (agent/waiting/compaction/stream/thinking/tool start times), so timers resume
+  with real elapsed time instead of restarting. Multiple sockets can view the
+  same host; idle hosts are parked briefly and busy hosts stay alive without
+  viewers.
   `fork`/`clone` RPCs are intercepted too: `sessions.ts#forkSessionAt` runs pi's
   own `SessionManager` on an isolated snapshot and binds a new host, so the
   source session keeps running.

@@ -6070,9 +6070,16 @@ var PersistentSession = class {
   compacting = false;
   stream = [];
   tools = /* @__PURE__ */ new Map();
+  toolStarts = /* @__PURE__ */ new Map();
   queue;
   question;
   questionDeadline = 0;
+  agentStartedAt;
+  waitStartedAt;
+  compactionStartedAt;
+  streamStartedAt;
+  thinkingStartedAt;
+  thinkingEndedAt;
   constructor(expire) {
     this.expire = expire;
   }
@@ -6093,11 +6100,21 @@ var PersistentSession = class {
       this.expiry = setTimeout(this.expire, REMOTE_IDLE_MS);
     }
   }
+  clearClock() {
+    this.agentStartedAt = void 0;
+    this.waitStartedAt = void 0;
+    this.compactionStartedAt = void 0;
+    this.streamStartedAt = void 0;
+    this.thinkingStartedAt = void 0;
+    this.thinkingEndedAt = void 0;
+  }
   reset() {
     this.agent = this.compacting = false;
     this.tools.clear();
+    this.toolStarts.clear();
     this.stream = [];
     this.question = this.queue = void 0;
+    this.clearClock();
     this.updateExpiry();
   }
   dispose() {
@@ -6119,46 +6136,99 @@ var PersistentSession = class {
     if (this.question?.id === id) this.question = void 0;
   }
   record(event) {
+    const now = Date.now();
     switch (event.type) {
       case "agent_start":
+        this.agent = true;
+        this.agentStartedAt ??= now;
+        this.waitStartedAt = now;
+        this.updateExpiry();
+        break;
       case "turn_start":
         this.agent = true;
+        this.agentStartedAt ??= now;
+        this.waitStartedAt = now;
+        this.thinkingStartedAt = void 0;
+        this.thinkingEndedAt = void 0;
         this.updateExpiry();
         break;
       case "agent_settled":
         this.agent = false;
         this.stream = [];
         this.tools.clear();
+        this.toolStarts.clear();
         this.question = void 0;
+        this.waitStartedAt = void 0;
+        this.agentStartedAt = void 0;
+        this.streamStartedAt = void 0;
+        this.thinkingStartedAt = void 0;
+        this.thinkingEndedAt = void 0;
         this.updateExpiry();
         break;
       case "compaction_start":
       case "compaction_end":
         this.compacting = event.type === "compaction_start";
+        this.compactionStartedAt = event.type === "compaction_start" ? now : void 0;
         this.updateExpiry();
         break;
-      case "message_start":
-        if (event.message?.role === "assistant") {
+      case "message_start": {
+        const role = event.message?.role;
+        if (role === "assistant") {
           this.stream = [event];
+          this.streamStartedAt = now;
+          this.thinkingStartedAt = void 0;
+          this.thinkingEndedAt = void 0;
+        } else if (role === "user" && this.agent) {
+          this.waitStartedAt = now;
         }
         if (!this.agent) this.updateExpiry();
         break;
-      case "message_update":
+      }
+      case "message_update": {
+        const delta = event.assistantMessageEvent;
+        const type = delta?.type;
+        if (type === "thinking_start" || type === "thinking_delta") {
+          if (this.thinkingStartedAt === void 0) {
+            const waitingElapsed = this.waitStartedAt !== void 0 ? now - this.waitStartedAt : 0;
+            this.thinkingStartedAt = this.waitStartedAt !== void 0 && waitingElapsed >= 1e3 ? this.waitStartedAt : now;
+          }
+          if (type === "thinking_delta") this.thinkingEndedAt = void 0;
+        } else if (type === "text_delta") {
+          if (this.thinkingStartedAt !== void 0 && this.thinkingEndedAt === void 0)
+            this.thinkingEndedAt = now;
+          this.waitStartedAt = now;
+        } else if (type === "toolcall_start" || type === "toolcall_delta") {
+          if (this.thinkingStartedAt !== void 0 && this.thinkingEndedAt === void 0)
+            this.thinkingEndedAt = now;
+        }
         if (this.stream.length) appendDelta(this.stream, event);
         break;
-      case "message_end":
-        if (event.message?.role === "assistant") this.stream = [];
+      }
+      case "message_end": {
+        const role = event.message?.role;
+        if (role === "assistant") {
+          this.stream = [];
+          this.streamStartedAt = void 0;
+          this.thinkingStartedAt = void 0;
+          this.thinkingEndedAt = void 0;
+          if (this.agent) this.waitStartedAt = now;
+        }
         break;
+      }
       case "tool_execution_start":
         if (typeof event.toolCallId === "string") {
           this.tools.set(event.toolCallId, {
             type: event.type,
             toolCallId: event.toolCallId
           });
+          this.toolStarts.set(event.toolCallId, now);
         }
         break;
       case "tool_execution_end":
-        if (typeof event.toolCallId === "string") this.tools.delete(event.toolCallId);
+        if (typeof event.toolCallId === "string") {
+          this.tools.delete(event.toolCallId);
+          this.toolStarts.delete(event.toolCallId);
+        }
         break;
       case "queue_update":
         this.queue = event;
@@ -6181,6 +6251,21 @@ var PersistentSession = class {
     for (const event of this.stream) events.push(event);
     if (this.question && Date.now() < this.questionDeadline) events.push(this.question);
     return events;
+  }
+  /** Absolute timestamps for reconstructing live timers after a view switch. */
+  clock() {
+    const toolStartedAt = {};
+    for (const [id, startedAt] of this.toolStarts) toolStartedAt[id] = startedAt;
+    const clock = {
+      ...this.agentStartedAt !== void 0 ? { agentStartedAt: this.agentStartedAt } : {},
+      ...this.waitStartedAt !== void 0 ? { waitStartedAt: this.waitStartedAt } : {},
+      ...this.compactionStartedAt !== void 0 ? { compactionStartedAt: this.compactionStartedAt } : {},
+      ...this.streamStartedAt !== void 0 ? { streamStartedAt: this.streamStartedAt } : {},
+      ...this.thinkingStartedAt !== void 0 ? { thinkingStartedAt: this.thinkingStartedAt } : {},
+      ...this.thinkingEndedAt !== void 0 ? { thinkingEndedAt: this.thinkingEndedAt } : {},
+      ...Object.keys(toolStartedAt).length > 0 ? { toolStartedAt } : {}
+    };
+    return clock;
   }
 };
 function appendDelta(stream, event) {
@@ -8257,6 +8342,7 @@ function main() {
               reindexHost(host, previousPath, previousId);
             } else if (command === "get_messages") {
               event.live = host.live.snapshot();
+              event.liveClock = host.live.clock();
             } else if ((command === "switch_session" || command === "new_session") && !data?.cancelled) {
               host.sessionId = void 0;
               host.live.reset();

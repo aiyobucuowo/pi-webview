@@ -31,6 +31,18 @@ export type Frame =
 
 export type RpcCommand = { type: string; id?: string } & Record<string, unknown>;
 
+/** Absolute epoch timestamps of a live session host, used to restore timers
+ *  accurately when a browser view reattaches to a background run. */
+export interface SessionLiveClock {
+  agentStartedAt?: number;
+  waitStartedAt?: number;
+  compactionStartedAt?: number;
+  streamStartedAt?: number;
+  thinkingStartedAt?: number;
+  thinkingEndedAt?: number;
+  toolStartedAt?: Record<string, number>;
+}
+
 export interface ImageContent {
   type: "image";
   data: string;

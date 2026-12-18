@@ -9,10 +9,7 @@
 // soon as another text/tool/end event arrives.
 
 import type { AgenticBlock } from "./agentic-thinking.ts";
-import {
-  WAITING_RESPONSE_DELAY_MS,
-  waitingResponseDelayRemaining,
-} from "./agentic-thinking.ts";
+import { waitingResponseDelayRemaining } from "./agentic-thinking.ts";
 import { t } from "./i18n.ts";
 
 export interface WaitingCardParts {
@@ -84,8 +81,11 @@ export function createWaitingResponse(
     waitingSpinnerEl = spinner;
     waitingTimerEl = document.createElement("span");
     waitingTimerEl.className = "thinking-timer";
-    // the wait is already 1s when it appears: the seconds start from there
-    waitingTimerEl.textContent = `${Math.floor(WAITING_RESPONSE_DELAY_MS / 1000)}s`;
+    const elapsed = Math.max(
+      1,
+      Math.floor((performance.now() - waitingStartedAt) / 1000),
+    );
+    waitingTimerEl.textContent = `${elapsed}s`;
     head.append(spinner, label, waitingTimerEl);
     card.appendChild(head);
     const content = document.createElement("div");
@@ -176,7 +176,11 @@ export function createWaitingResponse(
 
   function refreshTimerForBody(body: HTMLElement): void {
     if (waitingTimerEl && waitingCardEl?.closest(".agentic-thinking-body") === body) {
-      waitingTimerEl.textContent = `${Math.floor((performance.now() - waitingStartedAt) / 1000)}s`;
+      const elapsed = Math.max(
+        1,
+        Math.floor((performance.now() - waitingStartedAt) / 1000),
+      );
+      waitingTimerEl.textContent = `${elapsed}s`;
     }
   }
 

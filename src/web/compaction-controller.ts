@@ -27,7 +27,7 @@ export interface CompactionControllerDeps {
 
 export interface CompactionController {
   isCompacting(): boolean;
-  showCompactionBlock(): void;
+  showCompactionBlock(startedAt?: number): void;
   finishCompaction(error: boolean, errMsg?: string): void;
   startCompactionFromUi(): Promise<void>;
 }
@@ -41,7 +41,7 @@ export function createCompactionController(
   let compactStartedAt = 0;
   let compactClock: ReturnType<typeof setInterval> | null = null;
 
-  function showCompactionBlock(): void {
+  function showCompactionBlock(startedAt?: number): void {
     if (compacting) return;
     // Compaction is a hard boundary for both normal thoughts and Agentic
     // thinking. Any later internal activity starts in a fresh block.
@@ -66,11 +66,14 @@ export function createCompactionController(
     spinner.className = "spinner";
     compactTimerEl = document.createElement("span");
     compactTimerEl.className = "thinking-timer";
-    compactTimerEl.textContent = "0s";
+    compactStartedAt = startedAt ?? performance.now();
+    compactTimerEl.textContent = `${Math.max(
+      0,
+      Math.round((performance.now() - compactStartedAt) / 1000),
+    )}s`;
     head.append(spinner, label, compactTimerEl);
     card.appendChild(head);
     wrapper.appendChild(card);
-    compactStartedAt = performance.now();
     compactClock = setInterval(() => {
       if (compactTimerEl) {
         compactTimerEl.textContent = `${Math.round((performance.now() - compactStartedAt) / 1000)}s`;

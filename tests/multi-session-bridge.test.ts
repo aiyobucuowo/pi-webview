@@ -119,6 +119,24 @@ test(
     assert.equal(stateA2.isStreaming, true);
     const historyA = await a.rpc({ type: "get_messages" });
     assert.match(JSON.stringify(historyA.live), /session .*working/);
+    const liveClock = historyA.liveClock as {
+      agentStartedAt?: number;
+      waitStartedAt?: number;
+      streamStartedAt?: number;
+    };
+    assert.ok((liveClock.agentStartedAt ?? 0) > 0);
+    assert.ok((liveClock.waitStartedAt ?? 0) >= (liveClock.agentStartedAt ?? 0));
+    assert.ok((liveClock.streamStartedAt ?? 0) > 0);
+    await a.rpc({ type: "say" });
+    await delay(40);
+    assert.ok(
+      a.events.some(
+        (e) =>
+          e.type === "message_update" &&
+          JSON.stringify(e).includes("additional"),
+      ),
+      "new deltas after switching back must be forwarded",
+    );
     assert.ok(
       a.events.some(
         (e) =>

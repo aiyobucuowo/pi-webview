@@ -1,4 +1,4 @@
-import type { RpcEvent } from "../ide/protocol.ts";
+import type { RpcEvent, SessionLiveClock } from "../ide/protocol.ts";
 
 export const REMOTE_IDLE_MS = 60 * 60_000;
 
@@ -13,9 +13,16 @@ export class PersistentSession {
   private compacting = false;
   private stream: RpcEvent[] = [];
   private readonly tools = new Map<string, RpcEvent>();
+  private readonly toolStarts = new Map<string, number>();
   private queue?: RpcEvent;
   private question?: RpcEvent;
   private questionDeadline = 0;
+  private agentStartedAt?: number;
+  private waitStartedAt?: number;
+  private compactionStartedAt?: number;
+  private streamStartedAt?: number;
+  private thinkingStartedAt?: number;
+  private thinkingEndedAt?: number;
 
   constructor(expire: () => void) {
     this.expire = expire;
@@ -41,11 +48,22 @@ export class PersistentSession {
     }
   }
 
+  private clearClock(): void {
+    this.agentStartedAt = undefined;
+    this.waitStartedAt = undefined;
+    this.compactionStartedAt = undefined;
+    this.streamStartedAt = undefined;
+    this.thinkingStartedAt = undefined;
+    this.thinkingEndedAt = undefined;
+  }
+
   reset(): void {
     this.agent = this.compacting = false;
     this.tools.clear();
+    this.toolStarts.clear();
     this.stream = [];
     this.question = this.queue = undefined;
+    this.clearClock();
     this.updateExpiry();
   }
 
@@ -73,10 +91,20 @@ export class PersistentSession {
   }
 
   record(event: RpcEvent): void {
+    const now = Date.now();
     switch (event.type) {
       case "agent_start":
+        this.agent = true;
+        this.agentStartedAt ??= now;
+        this.waitStartedAt = now;
+        this.updateExpiry();
+        break;
       case "turn_start":
         this.agent = true;
+        this.agentStartedAt ??= now;
+        this.waitStartedAt = now;
+        this.thinkingStartedAt = undefined;
+        this.thinkingEndedAt = undefined;
         this.updateExpiry();
         break;
       case "agent_settled":
@@ -84,36 +112,88 @@ export class PersistentSession {
         this.agent = false;
         this.stream = [];
         this.tools.clear();
+        this.toolStarts.clear();
         this.question = undefined;
+        this.waitStartedAt = undefined;
+        this.agentStartedAt = undefined;
+        this.streamStartedAt = undefined;
+        this.thinkingStartedAt = undefined;
+        this.thinkingEndedAt = undefined;
         this.updateExpiry();
         break;
       case "compaction_start":
       case "compaction_end":
         this.compacting = event.type === "compaction_start";
+        this.compactionStartedAt =
+          event.type === "compaction_start" ? now : undefined;
         this.updateExpiry();
         break;
-      case "message_start":
-        if ((event.message as { role?: string })?.role === "assistant") {
+      case "message_start": {
+        const role = (event.message as { role?: string })?.role;
+        if (role === "assistant") {
           this.stream = [event];
+          this.streamStartedAt = now;
+          this.thinkingStartedAt = undefined;
+          this.thinkingEndedAt = undefined;
+        } else if (role === "user" && this.agent) {
+          this.waitStartedAt = now;
         }
         if (!this.agent) this.updateExpiry();
         break;
-      case "message_update":
+      }
+      case "message_update": {
+        const delta = event.assistantMessageEvent as
+          | { type?: string; contentIndex?: number }
+          | undefined;
+        const type = delta?.type;
+        if (type === "thinking_start" || type === "thinking_delta") {
+          if (this.thinkingStartedAt === undefined) {
+            // The UI promotes a visible waiting card in place, so the thinking
+            // timer continues from the waiting start once the 1s delay elapsed.
+            const waitingElapsed =
+              this.waitStartedAt !== undefined ? now - this.waitStartedAt : 0;
+            this.thinkingStartedAt =
+              this.waitStartedAt !== undefined && waitingElapsed >= 1000
+                ? this.waitStartedAt
+                : now;
+          }
+          if (type === "thinking_delta") this.thinkingEndedAt = undefined;
+        } else if (type === "text_delta") {
+          if (this.thinkingStartedAt !== undefined && this.thinkingEndedAt === undefined)
+            this.thinkingEndedAt = now;
+          this.waitStartedAt = now;
+        } else if (type === "toolcall_start" || type === "toolcall_delta") {
+          if (this.thinkingStartedAt !== undefined && this.thinkingEndedAt === undefined)
+            this.thinkingEndedAt = now;
+        }
         if (this.stream.length) appendDelta(this.stream, event);
         break;
-      case "message_end":
-        if ((event.message as { role?: string })?.role === "assistant") this.stream = [];
+      }
+      case "message_end": {
+        const role = (event.message as { role?: string })?.role;
+        if (role === "assistant") {
+          this.stream = [];
+          this.streamStartedAt = undefined;
+          this.thinkingStartedAt = undefined;
+          this.thinkingEndedAt = undefined;
+          if (this.agent) this.waitStartedAt = now;
+        }
         break;
+      }
       case "tool_execution_start":
         if (typeof event.toolCallId === "string") {
           this.tools.set(event.toolCallId, {
             type: event.type,
             toolCallId: event.toolCallId,
           });
+          this.toolStarts.set(event.toolCallId, now);
         }
         break;
       case "tool_execution_end":
-        if (typeof event.toolCallId === "string") this.tools.delete(event.toolCallId);
+        if (typeof event.toolCallId === "string") {
+          this.tools.delete(event.toolCallId);
+          this.toolStarts.delete(event.toolCallId);
+        }
         break;
       case "queue_update":
         // The latest presentation snapshot from pi, never commands to resend.
@@ -141,6 +221,34 @@ export class PersistentSession {
     for (const event of this.stream) events.push(event);
     if (this.question && Date.now() < this.questionDeadline) events.push(this.question);
     return events;
+  }
+
+  /** Absolute timestamps for reconstructing live timers after a view switch. */
+  clock(): SessionLiveClock {
+    const toolStartedAt: Record<string, number> = {};
+    for (const [id, startedAt] of this.toolStarts) toolStartedAt[id] = startedAt;
+    const clock: SessionLiveClock = {
+      ...(this.agentStartedAt !== undefined
+        ? { agentStartedAt: this.agentStartedAt }
+        : {}),
+      ...(this.waitStartedAt !== undefined
+        ? { waitStartedAt: this.waitStartedAt }
+        : {}),
+      ...(this.compactionStartedAt !== undefined
+        ? { compactionStartedAt: this.compactionStartedAt }
+        : {}),
+      ...(this.streamStartedAt !== undefined
+        ? { streamStartedAt: this.streamStartedAt }
+        : {}),
+      ...(this.thinkingStartedAt !== undefined
+        ? { thinkingStartedAt: this.thinkingStartedAt }
+        : {}),
+      ...(this.thinkingEndedAt !== undefined
+        ? { thinkingEndedAt: this.thinkingEndedAt }
+        : {}),
+      ...(Object.keys(toolStartedAt).length > 0 ? { toolStartedAt } : {}),
+    };
+    return clock;
   }
 }
 

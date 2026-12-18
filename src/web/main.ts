@@ -24,6 +24,7 @@ import type {
   ImageContent,
   BrowserPageContext,
   SessionSettings,
+  SessionLiveClock,
   TimeFormat,
 } from "../ide/protocol.ts";
 import { rpc } from "../ide/protocol.ts";
@@ -102,6 +103,7 @@ import {
   filterSessions,
 } from "./session-picker.ts";
 import { sessionLabel } from "./session-labels.ts";
+import { performanceTimeForEpoch } from "./live-clock.ts";
 import { openFolderBrowser } from "./folder-browser.ts";
 import { renderSessionSidebar } from "./session-sidebar.ts";
 import { attachPreferencesListeners } from "./preferences-ui.ts";
@@ -3506,6 +3508,12 @@ async function loadHistory(): Promise<boolean> {
     );
     const live =
       restoringRemote && Array.isArray(res.live) ? (res.live as RpcEvent[]) : null;
+    const liveClock =
+      restoringRemote &&
+      res.liveClock &&
+      typeof res.liveClock === "object"
+        ? (res.liveClock as SessionLiveClock)
+        : null;
     if (live) resetRemotePresentation();
     renderHistory(
       entriesHistory.slice(-historyLimit),
@@ -3515,9 +3523,21 @@ async function loadHistory(): Promise<boolean> {
     if (live) {
       // A reattached agent is not startup work: unlock STOP and steering now.
       endSessionLoading();
-      for (const event of live) {
-        if (event.type === "agent_start") trackWorking(event);
-        else renderRpcEvent(event);
+      snapshotClock = liveClock;
+      if (
+        snapshotClock &&
+        typeof snapshotClock.agentStartedAt === "number" &&
+        agenticThinking
+      ) {
+        agenticRunStartedAt = performanceTimeForEpoch(
+          snapshotClock.agentStartedAt,
+        );
+      }
+      try {
+        for (const event of live) renderRpcEvent(event);
+      } finally {
+        snapshotClock = null;
+        snapshotStreamStartedAt = null;
       }
       updateSendButton();
       updateSteerPlaceholder();
@@ -4045,6 +4065,10 @@ function switchSession(path: string): void {
 // --- message rendering -----------------------------------------------------
 
 const stream = emptyStream();
+// Absolute clock of the live snapshot currently being replayed (only during
+// the synchronous replay loop in loadHistory).
+let snapshotClock: SessionLiveClock | null = null;
+let snapshotStreamStartedAt: number | null = null;
 let currentMsg: HTMLElement | null = null;
 let thinkingSlot: HTMLElement | null = null;
 let currentText: HTMLElement | null = null;
@@ -5742,11 +5766,11 @@ function resumeToolTimer(card: HTMLElement, state: ToolTimerState): void {
   }, 200);
 }
 
-function startToolTimer(card: HTMLElement): void {
+function startToolTimer(card: HTMLElement, startedAt = performance.now()): void {
   if (toolTimers.has(card)) return;
   const el = card.querySelector<HTMLElement>(".tool-timer");
-  const state: ToolTimerState = { startedAt: performance.now(), clock: null, el };
-  if (el) el.textContent = "0s";
+  const state: ToolTimerState = { startedAt, clock: null, el };
+  if (el) el.textContent = fmtToolTime(Math.max(0, performance.now() - startedAt));
   toolTimers.set(card, state);
   resumeToolTimer(card, state);
 }
@@ -6122,9 +6146,14 @@ function handleToolExecution(evt: RpcEvent): void {
   if (!card) return;
   if (evt.type === "tool_execution_start") {
     // timer/status on ALL the cards (ask_user has one per question)
+    const snapshotStart = snapshotClock?.toolStartedAt?.[id];
+    const startedAt =
+      typeof snapshotStart === "number"
+        ? performanceTimeForEpoch(snapshotStart)
+        : undefined;
     forEachToolCard(id, (c) => {
       setToolExecutionStatus(c, "running");
-      startToolTimer(c);
+      startToolTimer(c, startedAt);
     });
     resetToolResultContent(card, id);
   } else if (evt.type === "tool_execution_update") {
@@ -6214,7 +6243,13 @@ function renderRpcEvent(evt: RpcEvent): void {
     runStopEventShown = false;
     finishRunningAgenticBlocks();
     activeAgenticBlock = null;
-    agenticRunStartedAt = agenticThinking ? performance.now() : 0;
+    const clockStart =
+      typeof snapshotClock?.agentStartedAt === "number"
+        ? performanceTimeForEpoch(snapshotClock.agentStartedAt)
+        : null;
+    agenticRunStartedAt = agenticThinking
+      ? (clockStart ?? performance.now())
+      : 0;
   } else if (evt.type === "turn_start" && agenticThinking && !agenticRunStartedAt) {
     agenticRunStartedAt = performance.now();
   }
@@ -6310,7 +6345,11 @@ function renderRpcEvent(evt: RpcEvent): void {
   }
   // compaction: show the block even if started by pi (auto-compaction)
   if (evt.type === "compaction_start") {
-    showCompactionBlock();
+    showCompactionBlock(
+      typeof snapshotClock?.compactionStartedAt === "number"
+        ? performanceTimeForEpoch(snapshotClock.compactionStartedAt)
+        : undefined,
+    );
   } else if (evt.type === "compaction_end") {
     // REAL outcome from pi: errorMessage present → failed (the client cannot
     // trust the response alone: it arrives after the event)
@@ -6482,6 +6521,18 @@ function renderRpcEvent(evt: RpcEvent): void {
       // defers the assistant text wrapper so internal-only messages never add
       // and later remove an empty chat block.
       prepareAssistantStream();
+      snapshotStreamStartedAt =
+        typeof snapshotClock?.streamStartedAt === "number"
+          ? performanceTimeForEpoch(snapshotClock.streamStartedAt)
+          : null;
+      if (typeof snapshotClock?.thinkingStartedAt === "number") {
+        thinkingView.setSnapshotThinkingClock(
+          performanceTimeForEpoch(snapshotClock.thinkingStartedAt),
+          typeof snapshotClock.thinkingEndedAt === "number"
+            ? performanceTimeForEpoch(snapshotClock.thinkingEndedAt)
+            : undefined,
+        );
+      }
       if (!agenticThinking) openAssistantBubble();
       break;
     case "text_delta":
@@ -6496,7 +6547,12 @@ function renderRpcEvent(evt: RpcEvent): void {
       scrollToBottom();
       // The response is still open. Reset the inactivity watchdog so a pause
       // before the next text block or tool call becomes visible after 1s.
-      armWaitingResponse();
+      armWaitingResponse(
+        true,
+        typeof snapshotClock?.waitStartedAt === "number"
+          ? performanceTimeForEpoch(snapshotClock.waitStartedAt)
+          : performance.now(),
+      );
       break;
     case "thinking_delta":
       // a thought follows the waiting card: PROMOTE it in place (label
@@ -6552,7 +6608,7 @@ function renderRpcEvent(evt: RpcEvent): void {
           // scroll the timer already runs. startToolTimer is idempotent (the
           // second start at execution_start is a no-op) and stopToolTimer at
           // execution_end freezes it.
-          startToolTimer(card);
+          startToolTimer(card, snapshotStreamStartedAt ?? performance.now());
           setToolExecutionStatus(card, "running");
           // new tool: reset the args of the previous tool (multi-tool)
           toolsText = "";
@@ -6587,7 +6643,7 @@ function renderRpcEvent(evt: RpcEvent): void {
       thinkingView.finishIfPending();
       disarmWaitingResponse(agenticThinking);
       const fallbackCard = ensureToolCard();
-      startToolTimer(fallbackCard);
+      startToolTimer(fallbackCard, snapshotStreamStartedAt ?? performance.now());
       setToolExecutionStatus(fallbackCard, "running");
       toolsText += action.delta;
       // Keep cumulative raw JSON available for every tool. Paint it while
@@ -7422,6 +7478,8 @@ function resetLivePresentation(closeDialogs: boolean): void {
   toolsPre = null;
   toolsText = "";
   pendingAssistantTimestamp = 0;
+  snapshotClock = null;
+  snapshotStreamStartedAt = null;
   Object.assign(stream, emptyStream());
   setComposerActivity("connection_closed");
   steeringUi?.clear();
@@ -7653,8 +7711,8 @@ const compaction = createCompactionController({
   rpcRequest: (command, id, timeoutMs) => rpcRequest(command, id, timeoutMs),
 });
 
-function showCompactionBlock(): void {
-  compaction.showCompactionBlock();
+function showCompactionBlock(startedAt?: number): void {
+  compaction.showCompactionBlock(startedAt);
 }
 
 function finishCompaction(error: boolean, errMsg?: string): void {
@@ -9057,7 +9115,10 @@ document.addEventListener("keydown", (e) => {
 function trackWorking(evt: RpcEvent): void {
   if (evt.type === "agent_start") {
     setComposerActivity("agent_start");
-    initialAgentWaitStartedAt = performance.now();
+    initialAgentWaitStartedAt =
+      typeof snapshotClock?.waitStartedAt === "number"
+        ? performanceTimeForEpoch(snapshotClock.waitStartedAt)
+        : performance.now();
     armWaitingResponse(false, initialAgentWaitStartedAt);
     // an agent run is part of the extension work at resume: the loading
     // overlay must not end while it is active
@@ -9075,7 +9136,10 @@ function trackWorking(evt: RpcEvent): void {
     updateThinkingStopBtn(true);
     // The first request inherits the agent_start clock instead of resetting
     // it. Later retries/follow-up turns start a fresh one-second wait.
-    const startedAt = initialAgentWaitStartedAt || performance.now();
+    const startedAt =
+      typeof snapshotClock?.waitStartedAt === "number"
+        ? performanceTimeForEpoch(snapshotClock.waitStartedAt)
+        : initialAgentWaitStartedAt || performance.now();
     armWaitingResponse(false, startedAt);
     initialAgentWaitStartedAt = 0;
   } else if (evt.type === "agent_settled") {

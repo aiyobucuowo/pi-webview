@@ -82,3 +82,41 @@ test("only unfinished output, current queues and unanswered questions accompany 
   session.reset();
   assert.deepEqual(session.snapshot(), []);
 });
+
+test("clock keeps absolute phase timestamps for timer-preserving reattach", () => {
+  const before = Date.now();
+  const session = new PersistentSession(() => assert.fail());
+  session.record({ type: "agent_start" });
+  session.record({ type: "turn_start" });
+  session.record({ type: "message_start", message: { role: "assistant" } });
+  session.record({
+    type: "message_update",
+    assistantMessageEvent: { type: "thinking_start", contentIndex: 0 },
+  });
+  session.record({
+    type: "message_update",
+    assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: "t" },
+  });
+  session.record({
+    type: "message_update",
+    assistantMessageEvent: { type: "text_delta", contentIndex: 1, delta: "a" },
+  });
+  session.record({ type: "tool_execution_start", toolCallId: "tool-1" });
+  const clock = session.clock();
+  assert.ok((clock.agentStartedAt ?? 0) >= before);
+  assert.ok((clock.waitStartedAt ?? 0) >= before);
+  assert.ok((clock.streamStartedAt ?? 0) >= before);
+  assert.ok((clock.thinkingStartedAt ?? 0) >= before);
+  assert.ok((clock.thinkingEndedAt ?? 0) >= (clock.thinkingStartedAt ?? 0));
+  assert.ok((clock.toolStartedAt?.["tool-1"] ?? 0) >= before);
+  session.record({ type: "agent_settled" });
+  assert.deepEqual(session.clock(), {});
+});
+
+test("compaction clock is preserved while compacting", () => {
+  const session = new PersistentSession(() => assert.fail());
+  session.record({ type: "compaction_start" });
+  assert.ok((session.clock().compactionStartedAt ?? 0) > 0);
+  session.record({ type: "compaction_end" });
+  assert.equal(session.clock().compactionStartedAt, undefined);
+});
