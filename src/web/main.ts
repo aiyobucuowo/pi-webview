@@ -113,6 +113,12 @@ import { openFolderBrowser } from "./folder-browser.ts";
 import { renderSessionSidebar } from "./session-sidebar.ts";
 import { attachPreferencesListeners } from "./preferences-ui.ts";
 import {
+  commandArgument,
+  createComposerCommands,
+  showCommandListModal,
+  type ComposerCommandsController,
+} from "./composer-commands.ts";
+import {
   createHistoryPrefetch,
   historyWindowKey,
   requestHistoryWindow,
@@ -284,12 +290,9 @@ import {
   wrapToolOutputPreview,
 } from "./tool-output-preview.ts";
 import {
-  isKnownSlashCommand,
-  normalizeExtensionCommands,
   shouldAttachImplicitEditorContext,
   shouldBlockUnverifiedSlashCommand,
   slashCommandName,
-  type SlashCommand,
 } from "./slash-commands.ts";
 import {
   editArgumentPairs,
@@ -3341,6 +3344,7 @@ function cancelSidebarPrefetch(path: string): void {
 
 // User message rail index/actions live in user-rail-controller.ts.
 let userRailData: UserRailDataController | null = null;
+let composerCommands: ComposerCommandsController | null = null;
 
 function isUserRailDomFallback(): boolean {
   return userRailData?.isDomFallback() ?? true;
@@ -9726,119 +9730,23 @@ function submitSpeechText(rawText: string): boolean {
   return true;
 }
 
-// Built-in pi commands supported by the web UI (shown in the / dropdown and
-// Ctrl+K palette alongside extension commands).
-const BUILTIN_COMMAND_KEYS: Array<{ name: string; key: string }> = [
-  { name: "new", key: "cmdDescNew" },
-  { name: "name", key: "cmdDescName" },
-  { name: "compact", key: "cmdDescCompact" },
-  { name: "fork", key: "cmdDescFork" },
-  { name: "clone", key: "cmdDescClone" },
-  { name: "tree", key: "cmdDescTree" },
-  { name: "resume", key: "cmdDescResume" },
-  { name: "session", key: "cmdDescSession" },
-  { name: "copy", key: "cmdDescCopy" },
-  { name: "export", key: "cmdDescExport" },
-  { name: "model", key: "cmdDescModel" },
-  { name: "thinking", key: "cmdDescThinking" },
-  { name: "trust", key: "cmdDescTrust" },
-  { name: "settings", key: "cmdDescSettings" },
-];
-
-function builtinSlashCommands(): SlashCommand[] {
-  return BUILTIN_COMMAND_KEYS.map((command) => ({
-    name: command.name,
-    description: t(command.key),
-  }));
-}
-
-function allSlashCommands(): SlashCommand[] {
-  return [...builtinSlashCommands(), ...slashCommands];
-}
-
 function clearComposerForCommand(): void {
-  els.input.value = "";
-  resetSlashComposerState();
-  resetInputHeight();
+  composerCommands?.clearComposer();
 }
-
-function commandArgument(input: string, name: string): string {
-  return input.trim().slice(name.length + 1).trim();
+function resetSlashComposerState(): void {
+  composerCommands?.resetComposerState();
 }
-
-interface CommandModalItem {
-  title: string;
-  subtitle?: string;
-  onSelect: () => void;
+function isExtensionSlashCommand(input: string): boolean {
+  return composerCommands?.isExtensionCommand(input) ?? false;
 }
-
-function showCommandListModal(
-  title: string,
-  items: CommandModalItem[],
-  note?: string,
-): void {
-  const backdrop = document.createElement("div");
-  backdrop.className = "modal-backdrop";
-  const card = document.createElement("div");
-  card.className = "modal command-list-dialog";
-  const head = document.createElement("div");
-  head.className = "modal-head";
-  const titleEl = document.createElement("span");
-  titleEl.className = "modal-title";
-  titleEl.textContent = title;
-  const closeBtn = document.createElement("button");
-  closeBtn.type = "button";
-  closeBtn.className = "icon-btn";
-  closeBtn.textContent = "✕";
-  closeBtn.title = t("close");
-  head.append(titleEl, closeBtn);
-  card.appendChild(head);
-  if (note) {
-    const noteEl = document.createElement("div");
-    noteEl.className = "settings-note";
-    noteEl.textContent = note;
-    card.appendChild(noteEl);
-  }
-  const list = document.createElement("div");
-  list.className = "command-list-body";
-  for (const item of items) {
-    const row = document.createElement("button");
-    row.type = "button";
-    row.className = "command-list-item";
-    const titleSpan = document.createElement("span");
-    titleSpan.className = "command-list-title";
-    titleSpan.textContent = item.title;
-    row.appendChild(titleSpan);
-    if (item.subtitle) {
-      const sub = document.createElement("span");
-      sub.className = "command-list-subtitle";
-      sub.textContent = item.subtitle;
-      row.appendChild(sub);
-    }
-    row.addEventListener("click", () => {
-      close();
-      item.onSelect();
-    });
-    list.appendChild(row);
-  }
-  card.appendChild(list);
-  backdrop.appendChild(card);
-  const close = (): void => {
-    backdrop.remove();
-    document.removeEventListener("keydown", onKey, true);
-  };
-  const onKey = (e: KeyboardEvent): void => {
-    if (e.key === "Escape") {
-      e.stopPropagation();
-      close();
-    }
-  };
-  closeBtn.addEventListener("click", close);
-  backdrop.addEventListener("click", (e) => {
-    if (e.target === backdrop) close();
-  });
-  document.addEventListener("keydown", onKey, true);
-  document.body.appendChild(backdrop);
+async function fetchSlashCommands(): Promise<boolean> {
+  return (await composerCommands?.fetchCommands()) ?? false;
+}
+function updateCmdDropdown(): void {
+  composerCommands?.updateDropdown();
+}
+function openCmdPalette(): void {
+  composerCommands?.openPalette();
 }
 
 async function openForkPicker(): Promise<void> {
@@ -10727,247 +10635,6 @@ function applyToolChainIfToolFirst(): void {
   }
 }
 
-// --- slash command palette (plan 0003): ONLY extension commands -------------
-let slashCommands: SlashCommand[] = [];
-let cmdOpen = false;
-let cmdSelected = 0;
-let cmdMatches: SlashCommand[] = [];
-let slashInputActive = false;
-let cmdUpdateSeq = 0;
-
-function isExtensionSlashCommand(input: string): boolean {
-  return isKnownSlashCommand(input, slashCommands);
-}
-
-// Extension commands can be registered after the initial page load. Coalesce
-// concurrent lookups, but allow every new slash-input sequence to refresh the
-// complete authoritative list before the palette or submit path relies on it.
-let slashCommandsFetch: Promise<boolean> | null = null;
-async function fetchSlashCommands(): Promise<boolean> {
-  if (slashCommandsFetch) return slashCommandsFetch;
-  slashCommandsFetch = (async () => {
-    try {
-      const res = await rpcRequest(rpc.getCommands(), `cmds-${++cmdSeq}`, 8000);
-      const cmds = (
-        res.data as
-          | {
-              commands?: Array<{
-                name?: string;
-                description?: string;
-                source?: string;
-              }>;
-            }
-          | undefined
-      )?.commands;
-      if (!res.success || !Array.isArray(cmds)) return false;
-      slashCommands = normalizeExtensionCommands(cmds);
-      return true;
-    } catch {
-      // Keep the last successful list. Text that does not match a registered
-      // command continues through the normal prompt path.
-      return false;
-    }
-  })();
-  try {
-    return await slashCommandsFetch;
-  } finally {
-    slashCommandsFetch = null;
-  }
-}
-let cmdSeq = 0;
-
-// closes the dropdown (without touching the text)
-function closeCmdDropdown(): void {
-  cmdOpen = false;
-  els.cmdDropdown.hidden = true;
-}
-
-function resetSlashComposerState(): void {
-  slashInputActive = false;
-  cmdUpdateSeq += 1;
-  closeCmdDropdown();
-}
-
-// filtering + render: the command is the first token (before the space); if
-// the user is already typing arguments (space) the command is chosen → closed
-function updateCmdDropdown(): void {
-  const raw = els.input.value;
-  const updateSeq = ++cmdUpdateSeq;
-  if (!raw.startsWith("/")) {
-    slashInputActive = false;
-    closeCmdDropdown();
-    return;
-  }
-  const enteringSlashInput = !slashInputActive;
-  slashInputActive = true;
-  const firstSpace = raw.indexOf(" ");
-  if (firstSpace !== -1) {
-    closeCmdDropdown(); // args in progress: the extension handles the rest
-    return;
-  }
-  const q = raw.slice(1).toLowerCase();
-  void (async () => {
-    if (enteringSlashInput || slashCommands.length === 0) {
-      await fetchSlashCommands();
-    }
-    // Ignore a slower lookup started for an older composer value.
-    if (updateSeq !== cmdUpdateSeq || els.input.value !== raw) return;
-    const matches = allSlashCommands().filter((c) =>
-      !q ? true : c.name.toLowerCase().includes(q),
-    );
-    cmdMatches = matches;
-    cmdSelected = 0;
-    if (matches.length === 0) {
-      closeCmdDropdown();
-      return;
-    }
-    cmdOpen = true;
-    els.cmdDropdown.hidden = false;
-    els.cmdList.textContent = "";
-    for (const c of matches) {
-      const item = document.createElement("button");
-      item.type = "button";
-      item.className = "cmd-item";
-      item.dataset.name = c.name;
-      const n = document.createElement("span");
-      n.className = "cmd-item-name";
-      n.textContent = `/${c.name}`;
-      const d = document.createElement("span");
-      d.className = "cmd-item-desc";
-      d.textContent = c.description ?? "";
-      item.append(n, d);
-      item.addEventListener("click", () => acceptCmd(c.name));
-      els.cmdList.appendChild(item);
-    }
-    renderCmdSelection();
-  })();
-}
-
-function renderCmdSelection(): void {
-  const items = els.cmdList.querySelectorAll<HTMLButtonElement>(".cmd-item");
-  items.forEach((el, i) => {
-    el.classList.toggle("selected", i === cmdSelected);
-    if (i === cmdSelected) el.scrollIntoView({ block: "nearest" });
-  });
-  els.cmdCounter.textContent = `(${cmdSelected + 1}/${cmdMatches.length})`;
-}
-
-// accepts the selected command: fills the composer with "/name " (space
-// for possible subcommands) and closes the dropdown — NO send.
-// The extension commands require the pi.dev core (ui.custom): it is
-// signaled right away with an informative block.
-function acceptCmd(name: string): void {
-  els.input.value = `/${name} `;
-  const len = els.input.value.length;
-  els.input.setSelectionRange(len, len);
-  closeCmdDropdown();
-  els.input.focus();
-}
-
-// exploratory palette (Ctrl+K): modal with search, Enter/click fills the
-// composer; Esc/outside click closes
-function openCmdPalette(): void {
-  void (async () => {
-    await fetchSlashCommands();
-    const backdrop = document.createElement("div");
-    backdrop.className = "modal-backdrop";
-    const card = document.createElement("div");
-    card.className = "modal";
-    const msg = document.createElement("div");
-    msg.className = "modal-message";
-    msg.textContent = t("cmdPaletteTitle");
-    const search = document.createElement("input");
-    search.type = "text";
-    search.className = "pop-search";
-    search.placeholder = t("cmdSearchPlaceholder");
-    const list = document.createElement("div");
-    list.className = "modal-select";
-    let sel = 0;
-    const render = () => {
-      const q = search.value.toLowerCase();
-      const matches = allSlashCommands().filter(
-        (c) => !q || c.name.toLowerCase().includes(q),
-      );
-      list.textContent = "";
-      if (matches.length === 0) {
-        const e = document.createElement("div");
-        e.className = "pop-empty";
-        e.textContent = t("noOptions");
-        list.appendChild(e);
-        return;
-      }
-      sel = Math.min(sel, matches.length - 1);
-      matches.forEach((c, i) => {
-        const row = document.createElement("button");
-        row.type = "button";
-        row.className = "modal-option";
-        const name = document.createElement("span");
-        name.className = "cmd-item-name";
-        name.textContent = `/${c.name}`;
-        const desc = document.createElement("span");
-        desc.className = "cmd-item-desc";
-        desc.textContent = c.description ?? "";
-        const inner = document.createElement("span");
-        inner.style.display = "flex";
-        inner.style.gap = "8px";
-        inner.style.alignItems = "center";
-        inner.append(name, desc);
-        row.append(inner);
-        row.dataset.name = c.name;
-        row.addEventListener("click", () => close(`/${c.name}`));
-        row.classList.toggle("selected", i === sel);
-        list.appendChild(row);
-      });
-    };
-    const close = (v?: string) => {
-      backdrop.remove();
-      document.removeEventListener("keydown", key, true);
-      if (v) {
-        els.input.value = v + " ";
-        const len = els.input.value.length;
-        els.input.setSelectionRange(len, len);
-        els.input.focus();
-      }
-    };
-    const key = (e: KeyboardEvent) => {
-      const rows = list.querySelectorAll<HTMLButtonElement>(".modal-option");
-      if (e.key === "ArrowDown") {
-        e.preventDefault();
-        if (rows.length) {
-          sel = (sel + 1) % rows.length;
-          rows.forEach((r, i) => r.classList.toggle("selected", i === sel));
-        }
-      } else if (e.key === "ArrowUp") {
-        e.preventDefault();
-        if (rows.length) {
-          sel = (sel - 1 + rows.length) % rows.length;
-          rows.forEach((r, i) => r.classList.toggle("selected", i === sel));
-        }
-      } else if (e.key === "Enter") {
-        e.preventDefault();
-        const name = rows[sel]?.dataset.name;
-        if (name) close(`/${name}`);
-      } else if (e.key === "Escape") {
-        e.stopPropagation();
-        close();
-      }
-    };
-    search.addEventListener("input", () => {
-      sel = 0;
-      render();
-    });
-    render();
-    card.append(msg, search, list);
-    backdrop.appendChild(card);
-    document.body.appendChild(backdrop);
-    document.addEventListener("keydown", key, true);
-    backdrop.addEventListener("click", (e) => {
-      if (e.target === backdrop) close();
-    });
-    search.focus();
-  })();
-}
-
 // --- attachments (paste of real files and images) ---------------------------
 
 interface PendingAttachment {
@@ -11513,39 +11180,7 @@ els.input.addEventListener("keydown", (e) => {
       return;
     }
   }
-  // slash command autocomplete (plan 0003): when the dropdown is open,
-  // the arrows navigate, Enter/Tab accept (never send/steering), Esc closes
-  // (never STOP)
-  if (cmdOpen) {
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      const n = cmdMatches.length;
-      if (n > 0) {
-        cmdSelected =
-          e.key === "ArrowDown" ? (cmdSelected + 1) % n : (cmdSelected - 1 + n) % n;
-        renderCmdSelection();
-      }
-      return;
-    }
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-      e.preventDefault();
-      const c = cmdMatches[cmdSelected];
-      if (c) acceptCmd(c.name);
-      return;
-    }
-    if (e.key === "Tab") {
-      e.preventDefault();
-      const c = cmdMatches[cmdSelected];
-      if (c) acceptCmd(c.name);
-      return;
-    }
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation(); // do NOT trigger STOP
-      closeCmdDropdown();
-      return;
-    }
-  }
+  if (composerCommands?.handleKeyDown(e)) return;
   // Enter ALWAYS possible: during processing it queues (steering),
   // from idle it sends right away. Shift+Enter = new line.
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -11809,6 +11444,14 @@ configureCollapseFooterUi({
   scrollToBottom,
 });
 observeChatBlocks(els.thread);
+composerCommands = createComposerCommands({
+  input: els.input,
+  dropdown: els.cmdDropdown,
+  list: els.cmdList,
+  counter: els.cmdCounter,
+  requestCommands: (id) => rpcRequest(rpc.getCommands(), id, 8000),
+  resetInputHeight,
+});
 attachPreferencesListeners({
   els: {
     themeRow: els.themeRow,
