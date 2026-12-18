@@ -624,6 +624,16 @@ export type IdeEvent =
   | { type: "browser_context_cleared"; reason?: string }
   | { type: "browser_handoff_adopted" }
   | { type: "persistent_session"; resumed: boolean }
+  /** a live host was attached with an unfinished turn: force RPC history+live replay */
+  | { type: "session_reattached" }
+  /** live runtime status of a session process, broadcast across bridge clients */
+  | {
+      type: "sessionRuntime";
+      path?: string;
+      sessionId?: string;
+      status: "idle" | "working" | "compacting";
+      pendingQuestion?: boolean;
+    }
   | {
       type: "browser_tool_request";
       requestId: string;

@@ -2937,6 +2937,55 @@ async function refreshChildSessions(): Promise<void> {
   renderChildSessionsBar();
 }
 
+type SessionRuntimeStatus = {
+  path?: string;
+  sessionId?: string;
+  status: "idle" | "working" | "compacting";
+  pendingQuestion?: boolean;
+};
+
+const sessionRuntimeByPath = new Map<string, SessionRuntimeStatus>();
+const sessionRuntimeById = new Map<string, SessionRuntimeStatus>();
+
+function applySessionRuntime(event: SessionRuntimeStatus): void {
+  const normalized: SessionRuntimeStatus = {
+    path: event.path,
+    sessionId: event.sessionId,
+    status: event.pendingQuestion && event.status === "idle" ? "working" : event.status,
+    pendingQuestion: event.pendingQuestion,
+  };
+  const idle = event.status === "idle" && !event.pendingQuestion;
+  if (event.sessionId) {
+    for (const [key, value] of [...sessionRuntimeByPath]) {
+      if (value.sessionId === event.sessionId && key !== event.path)
+        sessionRuntimeByPath.delete(key);
+    }
+  }
+  if (event.path) {
+    if (idle) sessionRuntimeByPath.delete(event.path);
+    else sessionRuntimeByPath.set(event.path, normalized);
+  }
+  if (event.sessionId) {
+    if (idle) sessionRuntimeById.delete(event.sessionId);
+    else sessionRuntimeById.set(event.sessionId, normalized);
+  }
+  populateSessionMenu();
+}
+
+function runtimeStatusFor(session: SessionInfo): "working" | "compacting" | undefined {
+  const key = session.path;
+  const byPath = sessionRuntimeByPath.get(key);
+  if (byPath && byPath.status !== "idle") {
+    return byPath.status === "compacting" ? "compacting" : "working";
+  }
+  if (session.id) {
+    const byId = sessionRuntimeById.get(session.id);
+    if (byId && byId.status !== "idle")
+      return byId.status === "compacting" ? "compacting" : "working";
+  }
+  return undefined;
+}
+
 function populateSidebar(): void {
   ensureWorkspaceGroupExpanded();
   if (currentSessionPath !== childSessionsFor) {
@@ -2987,6 +3036,8 @@ function populateSidebar(): void {
       newSessionTitle: workspacePath
         ? tpl(t("newSessionInWorkspaceTitle"), { path: workspacePath })
         : t("newSession"),
+      runtimeWorking: t("sessionRuntimeWorking"),
+      runtimeCompacting: t("sessionRuntimeCompacting"),
     },
     displayLabel: sessionDisplayLabel,
     labelFor: sessionLabel,
@@ -2994,6 +3045,7 @@ function populateSidebar(): void {
     icons: { pencil: pencilIcon(), trash: trashIcon() },
     expandedGroups,
     openWorkspaces: new Set(openWorkspaces),
+    runtimeStatus: (session) => runtimeStatusFor(session),
   });
 }
 
@@ -3399,7 +3451,7 @@ async function loadHistory(): Promise<boolean> {
   }
   let loaded = false;
   try {
-    if (currentSessionPath) {
+    if (currentSessionPath && !restoringRemote) {
       const win = await fetchHistoryWindow(currentSessionPath);
       if (!isCurrentSession(epoch)) return false;
       if (win) {
@@ -3701,12 +3753,13 @@ async function resumeSessionInWorkspace(path: string, folder: string): Promise<v
       revertOptimistic();
       return;
     }
-    const workspace =
-      (res.data as { workspace?: string } | undefined)?.workspace ?? folder;
+    const data = res.data as { workspace?: string; reattached?: boolean } | undefined;
+    const workspace = data?.workspace ?? folder;
     workspacePath = workspace;
     workspaceLabel = workspace.split(/[\\/]/).pop() ?? "";
     currentSessionPath = path;
     sessionHasMessages = false;
+    if (data?.reattached === true) restoringRemote = true;
     if (!optimistic) {
       historyView.renderedWindowKey = null;
       historyView.window = null;
@@ -3882,8 +3935,14 @@ async function performSwitchSession(path: string): Promise<boolean> {
     steeringUi?.clear();
     currentSessionPath = path;
     persistSessionPath();
+    // A live background host returns reattached: replay its in-progress
+    // stream via get_messages().live instead of the on-disk snapshot.
+    if (res.reattached === true) restoringRemote = true;
     // Refresh get_state after the switch. pi already restored the saved model.
-    if (!(await refreshSessions(true))) return false;
+    if (!(await refreshSessions(true))) {
+      restoringRemote = false;
+      return false;
+    }
     // A model removed from models.json cannot be restored by pi: the switch must
     // still happen, falling back to the default model of new sessions.
     if (savedModel) await fallbackResumeModel(savedModel);
@@ -7255,6 +7314,14 @@ function renderIdeEvent(evt: IdeEvent): void {
     if (restoringRemote) beginSessionLoading();
     else if (assistantStreamPrepared || compaction.isCompacting()) resetRemotePresentation();
     updateStatus();
+    return;
+  }
+  if (evt.type === "session_reattached") {
+    restoringRemote = true;
+    return;
+  }
+  if (evt.type === "sessionRuntime") {
+    applySessionRuntime(evt);
     return;
   }
   if (evt.type === "browser_handoff_adopted") {

@@ -53,6 +53,21 @@ export class PersistentSession {
     clearTimeout(this.expiry);
   }
 
+  /** Runtime status for the bridge-wide session pool/sidebar indicator. */
+  runtimeStatus(): "idle" | "working" | "compacting" {
+    if (this.compacting) return "compacting";
+    if (this.agent) return "working";
+    return "idle";
+  }
+
+  busy(): boolean {
+    return this.agent || this.compacting;
+  }
+
+  hasPendingQuestion(): boolean {
+    return !!this.question && Date.now() < this.questionDeadline;
+  }
+
   answered(id: unknown): void {
     if (this.question?.id === id) this.question = undefined;
   }

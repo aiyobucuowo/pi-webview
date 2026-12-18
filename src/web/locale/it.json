@@ -540,5 +540,7 @@
     "relationsDerived": "Sessione derivata (fork/clone)",
     "relationsNoRelated": "Nessuna sessione correlata: fork o clone per creare una relazione.",
     "closeWorkspaceLast": "Impossibile chiudere l'ultima cartella aperta: aprine un'altra prima."
-  }
+  },
+  "sessionRuntimeWorking": "Sessione in esecuzione",
+  "sessionRuntimeCompacting": "Sessione in compattazione"
 }

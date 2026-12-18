@@ -35,6 +35,10 @@ session uses the workspace stored in its header. One bridge runs per user.
 
 - Persistent left sidebar with a workspace whitelist: open folders, see their
   sessions grouped by workspace, start a new session in any group, close groups.
+- Background multi-session execution: switching sessions or opening multiple
+  windows keeps each session's pi process running; the sidebar shows live
+  running/compacting indicators and switching back replays the in-progress
+  stream from memory.
 - Windowed large-session history with direct SDK disk reads and "load earlier".
 - **Find in chat** (Ctrl+F): literal search with highlight/navigation, plus
   `@user`, `@assistant`, `@tool`, `@bash`, `@read`, or any plugin tool name

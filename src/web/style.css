@@ -1915,6 +1915,30 @@ header {
   font-size: calc(12px * var(--font-scale, 1));
   font-variant-numeric: tabular-nums;
 }
+.session-runtime-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+  animation: session-runtime-pulse 1.4s ease-in-out infinite;
+}
+.session-item.runtime-compacting .session-runtime-dot {
+  background: var(--warn);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn) 18%, transparent);
+}
+@keyframes session-runtime-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}
 .session-empty {
   padding: 10px 12px;
   color: var(--fg-tertiary);

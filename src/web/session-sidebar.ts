@@ -15,6 +15,8 @@ export interface SessionSidebarLabels {
   closeWorkspace: string;
   newSessionInWorkspace: string;
   newSessionTitle?: string;
+  runtimeWorking?: string;
+  runtimeCompacting?: string;
 }
 
 export interface SessionSidebarRenderOptions {
@@ -35,6 +37,8 @@ export interface SessionSidebarRenderOptions {
   expandedGroups: ReadonlySet<string>;
   /** workspace keys (cwd) currently open (whitelist) */
   openWorkspaces: ReadonlySet<string>;
+  /** live runtime state from bridge session hosts */
+  runtimeStatus?: (session: SessionInfo) => "working" | "compacting" | undefined;
 }
 
 function groupKey(cwd: string | undefined): string {
@@ -190,6 +194,11 @@ export function renderSessionSidebar(opts: SessionSidebarRenderOptions): void {
           item.dataset.path = s.path;
           item.classList.toggle("active", s.path === opts.currentPath);
           item.classList.toggle("in-workspace", isCurrent);
+          const runtime = opts.runtimeStatus?.(s);
+          if (runtime) {
+            item.classList.add("runtime-active", `runtime-${runtime}`);
+            item.dataset.runtime = runtime;
+          }
           const main = document.createElement("button");
           main.type = "button";
           main.className = "session-item-main";
@@ -202,7 +211,19 @@ export function renderSessionSidebar(opts: SessionSidebarRenderOptions): void {
           meta.textContent = [msgCount > 0 ? `(${msgCount})` : "", rel]
             .filter(Boolean)
             .join(" ");
-          main.append(text, meta);
+          if (runtime) {
+            const dot = document.createElement("span");
+            dot.className = "session-runtime-dot";
+            const title =
+              runtime === "compacting"
+                ? (labels.runtimeCompacting ?? "Compacting")
+                : (labels.runtimeWorking ?? "Running");
+            dot.title = title;
+            dot.setAttribute("aria-label", title);
+            main.append(dot, text, meta);
+          } else {
+            main.append(text, meta);
+          }
 
           const rename = document.createElement("button");
           rename.type = "button";

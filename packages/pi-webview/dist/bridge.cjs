@@ -5209,11 +5209,6 @@ var ExtensionUiState = class {
   }
 };
 
-// src/bridge/rpc-recovery.ts
-function shouldRestartPiForNewSession(commandType, piRunning) {
-  return commandType === "new_session" && !piRunning;
-}
-
 // src/bridge/cli-flags.ts
 var import_node_child_process3 = require("node:child_process");
 var import_node_util2 = require("node:util");
@@ -5798,6 +5793,18 @@ var PersistentSession = class {
   }
   dispose() {
     clearTimeout(this.expiry);
+  }
+  /** Runtime status for the bridge-wide session pool/sidebar indicator. */
+  runtimeStatus() {
+    if (this.compacting) return "compacting";
+    if (this.agent) return "working";
+    return "idle";
+  }
+  busy() {
+    return this.agent || this.compacting;
+  }
+  hasPendingQuestion() {
+    return !!this.question && Date.now() < this.questionDeadline;
   }
   answered(id) {
     if (this.question?.id === id) this.question = void 0;
@@ -8002,184 +8009,435 @@ function main() {
     });
     return server;
   };
+  const hosts = /* @__PURE__ */ new Set();
+  const hostsByPath = /* @__PURE__ */ new Map();
+  const hostsById = /* @__PURE__ */ new Map();
+  const pathKey = (path) => process.platform === "win32" ? path.toLowerCase() : path;
+  const HOST_PARK_TTL_MS = 5 * 6e4;
+  const HOST_DISCONNECT_GRACE_MS = 1e4;
+  const helperExtensionArgs = () => {
+    const base = (0, import_node_path16.dirname)(process.argv[1] ?? "");
+    const candidates = [
+      (0, import_node_path16.join)(base, "pi-helper-extension.mjs"),
+      (0, import_node_path16.join)(base, "..", "src", "bridge", "pi-helper-extension.mjs"),
+      (0, import_node_path16.join)(base, "..", "..", "src", "bridge", "pi-helper-extension.mjs")
+    ];
+    const found = candidates.find((candidate) => (0, import_node_fs18.existsSync)(candidate));
+    return found ? ["--extension", found] : [];
+  };
+  function unindexHost(host) {
+    if (host.sessionPath && hostsByPath.get(pathKey(host.sessionPath)) === host)
+      hostsByPath.delete(pathKey(host.sessionPath));
+    if (host.sessionId && hostsById.get(host.sessionId) === host)
+      hostsById.delete(host.sessionId);
+  }
+  function reindexHost(host, previousPath, previousId) {
+    if (previousPath && hostsByPath.get(pathKey(previousPath)) === host)
+      hostsByPath.delete(pathKey(previousPath));
+    if (previousId && hostsById.get(previousId) === host)
+      hostsById.delete(previousId);
+    if (!host.disposed) {
+      if (host.sessionPath) hostsByPath.set(pathKey(host.sessionPath), host);
+      if (host.sessionId) hostsById.set(host.sessionId, host);
+    }
+  }
+  function findHost(path, id) {
+    if (id) {
+      const found = hostsById.get(id);
+      if (found && !found.disposed && !found.processEnded) return found;
+    }
+    if (path) {
+      const found = hostsByPath.get(pathKey(path));
+      if (found && !found.disposed && !found.processEnded) return found;
+    }
+    return void 0;
+  }
+  function sendHostRpc(host, payload) {
+    for (const viewer of host.viewers) viewer.deliver({ channel: "rpc", payload });
+  }
+  function sendHostIde(host, payload) {
+    for (const viewer of host.viewers) viewer.deliver({ channel: "ide", payload });
+  }
+  function runtimeEventFor(host) {
+    const status = host.live.runtimeStatus();
+    return {
+      type: "sessionRuntime",
+      ...host.sessionPath ? { path: host.sessionPath } : {},
+      ...host.sessionId ? { sessionId: host.sessionId } : {},
+      status,
+      ...host.live.hasPendingQuestion() ? { pendingQuestion: true } : {}
+    };
+  }
+  function syncHostRuntime(host) {
+    if (host.disposed) return;
+    const event = runtimeEventFor(host);
+    const key = JSON.stringify(event);
+    if (key === host.runtimeKey) return;
+    host.runtimeKey = key;
+    for (const viewer of channels) viewer.deliver({ channel: "ide", payload: event });
+    if (host.viewers.size === 0 && !host.live.busy()) scheduleHostIdle(host);
+  }
+  function cancelHostIdle(host) {
+    if (host.idleTimer) {
+      clearTimeout(host.idleTimer);
+      host.idleTimer = null;
+    }
+  }
+  function scheduleHostIdle(host) {
+    if (host.disposed || host.viewers.size > 0 || host.live.busy()) return;
+    cancelHostIdle(host);
+    const delay = host.remoteRetained ? REMOTE_IDLE_MS : channels.size === 0 ? HOST_DISCONNECT_GRACE_MS : HOST_PARK_TTL_MS;
+    host.idleTimer = setTimeout(() => {
+      host.idleTimer = null;
+      if (host.disposed || host.viewers.size > 0 || host.live.busy()) return;
+      disposeHost(host);
+      startIdleTimer();
+    }, delay);
+  }
+  function disposeHost(host) {
+    if (host.disposed) return;
+    host.disposed = true;
+    cancelHostIdle(host);
+    const path = host.sessionPath;
+    const sessionId = host.sessionId;
+    hosts.delete(host);
+    unindexHost(host);
+    host.pi.dispose();
+    host.browserToolBroker.dispose();
+    browserControls.delete(host.controlCapability);
+    for (const viewer of [...host.viewers]) host.viewers.delete(viewer);
+    const idleEvent = {
+      type: "sessionRuntime",
+      ...path ? { path } : {},
+      ...sessionId ? { sessionId } : {},
+      status: "idle"
+    };
+    for (const viewer of channels)
+      viewer.deliver({ channel: "ide", payload: idleEvent });
+  }
+  function makeHostPi(host, cwd, sessionPath, flags, modelArgsOverride) {
+    const modelArgs = modelArgsOverride ?? (sessionPath ? sessionModelArgs(sessionPath) : []);
+    const args = [
+      ...helperExtensionArgs(),
+      ...opts.piArgs,
+      ...sessionPath ? ["--session", sessionPath] : [],
+      ...modelArgs,
+      ...cliFlagArgs(flags),
+      ...host.trust.launchArgs()
+    ];
+    host.processEnded = false;
+    host.lastPiCommandLine = `${piCommand} --mode rpc ${args.join(" ")}`.trim();
+    const proc = new PiProcess(
+      piCommand,
+      {
+        onEvent: (event) => {
+          if (host.disposed || proc !== host.pi) return;
+          const rpcEvent = event;
+          host.live.record(rpcEvent);
+          if (event.type === "response" && event.success) {
+            const command = event.command;
+            const data = event.data;
+            if (command === "get_state") {
+              const previousPath = host.sessionPath;
+              const previousId = host.sessionId;
+              if (data?.sessionId) host.sessionId = data.sessionId;
+              if (typeof data?.sessionFile === "string")
+                host.sessionPath = data.sessionFile;
+              reindexHost(host, previousPath, previousId);
+            } else if (command === "get_messages") {
+              event.live = host.live.snapshot();
+            } else if ((command === "switch_session" || command === "new_session") && !data?.cancelled) {
+              host.sessionId = void 0;
+              host.live.reset();
+            }
+          }
+          host.extensionUiState.record(rpcEvent);
+          syncHostRuntime(host);
+          sendHostRpc(host, compactHistoryResponse(rpcEvent));
+        },
+        onBoot: () => {
+          if (host.disposed || proc !== host.pi) return;
+          host.live.reset();
+          host.modelFallback.reset();
+          host.extensionUiState.clear();
+          syncHostRuntime(host);
+        },
+        onExit: (_code, _signal, error, kind) => {
+          if (host.disposed || proc !== host.pi) return;
+          host.live.reset();
+          if (kind === "config" && host.modelFallback.use()) {
+            const from = host.sessionPath ? readSessionModel(host.sessionPath) : void 0;
+            const to = readDefaultModelSetting({
+              workspace: host.workspaceDir,
+              workspaceTrusted: host.trust.isTrusted()
+            });
+            sendHostRpc(host, {
+              type: "model_fallback",
+              ...from ? { from } : {},
+              ...to ? { to } : {}
+            });
+            restartHost(host, host.sessionPath, host.cliFlags, []);
+            return;
+          }
+          host.processEnded = true;
+          unindexHost(host);
+          syncHostRuntime(host);
+          if (host.viewers.size === 0) {
+            disposeHost(host);
+            return;
+          }
+          sendHostRpc(host, {
+            type: "connection_closed",
+            command: host.lastPiCommandLine,
+            ...error ? { error } : {}
+          });
+        },
+        onStderr: (line) => {
+          if (host.disposed || proc !== host.pi) return;
+          if (!line.trim()) return;
+          console.error(`[pi:err] ${line}`);
+          if (stderrAllowed()) sendHostRpc(host, { type: "pi_stderr", line });
+        },
+        onNotify: (n) => {
+          if (host.disposed || proc !== host.pi) return;
+          const seq = ++notifySeq;
+          console.error(`[bridge] notify #${seq} title=${n.title}`);
+          bridgeLog(
+            `bridge notify #${seq} title=${n.title} body=${(n.body ?? "").slice(0, 60)}`
+          );
+          sendHostRpc(host, { type: "pi_notify", title: n.title, body: n.body });
+        },
+        log
+      },
+      {
+        cwd,
+        env: {
+          ...process.env,
+          PI_WEBVIEW: "1",
+          PI_WEBVIEW_BROWSER_CONTROL_URL: `http://${LOOPBACK_IP}:${port}/internal/browser-tool`,
+          PI_WEBVIEW_BROWSER_CONTROL_CAPABILITY: host.controlCapability
+        },
+        args
+      }
+    );
+    host.pi = proc;
+    host.trust.setWorkspace(cwd);
+    host.trust.onLaunched();
+  }
+  function restartHost(host, sessionPath, flags, modelArgsOverride) {
+    const previousPath = host.sessionPath;
+    const previousId = host.sessionId;
+    host.cliFlags = { ...flags };
+    host.extensionUiState.clear();
+    sendHostRpc(host, { type: "connection_closed", reason: "restart" });
+    void host.pi.disposeAndWait().then(() => {
+      if (host.disposed) return;
+      host.sessionId = void 0;
+      host.sessionPath = sessionPath && (0, import_node_fs18.existsSync)(sessionPath) ? sessionPath : void 0;
+      reindexHost(host, previousPath, previousId);
+      host.cliFlagsNeedSessionPersistence = !host.sessionPath && Object.keys(host.cliFlags).length > 0;
+      makeHostPi(
+        host,
+        host.workspaceDir,
+        host.sessionPath,
+        host.cliFlags,
+        modelArgsOverride
+      );
+      host.pi.start();
+      sendHostRpc(host, { type: "pi_restarted" });
+      syncHostRuntime(host);
+    });
+  }
+  function createSessionHost(input) {
+    const flags = input.flags ?? readSessionCliFlags(input.sessionPath ?? "");
+    const host = {
+      workspaceDir: input.cwd,
+      sessionPath: input.sessionPath,
+      sessionId: input.sessionId,
+      cliFlags: { ...flags },
+      cliFlagsNeedSessionPersistence: input.cliFlagsNeedSessionPersistence ?? false,
+      trust: new TrustRuntime(input.cwd),
+      modelFallback: new ModelConfigFallback(),
+      lastPiCommandLine: "",
+      processEnded: false,
+      live: new PersistentSession(() => {
+      }),
+      extensionUiState: new ExtensionUiState(),
+      viewers: /* @__PURE__ */ new Set(),
+      disposed: false,
+      browserToolBroker: new BrowserToolBroker(),
+      controlCapability: (0, import_node_crypto5.randomBytes)(24).toString("hex"),
+      idleTimer: null,
+      remoteRetained: input.remoteRetained ?? false,
+      runtimeKey: ""
+    };
+    host.requestBrowserTool = (operation, signal, actions, selector, editor, script, domMode, expectedHost) => host.browserToolBroker.request(
+      operation,
+      ({
+        requestId,
+        operation: requested,
+        actions: requestedActions,
+        selector: requestedSelector,
+        editor: requestedEditor,
+        script: requestedScript,
+        domMode: requestedDomMode,
+        expectedHost: requestedExpectedHost
+      }) => {
+        sendHostIde(host, {
+          type: "browser_tool_request",
+          requestId,
+          operation: requested,
+          ...requestedActions ? { actions: requestedActions } : {},
+          ...requestedSelector ? { selector: requestedSelector } : {},
+          ...requestedEditor ? { editor: requestedEditor } : {},
+          ...requestedScript ? { script: requestedScript } : {},
+          ...requestedDomMode ? { domMode: requestedDomMode } : {},
+          ...requestedExpectedHost ? { expectedHost: requestedExpectedHost } : {}
+        });
+      },
+      signal,
+      void 0,
+      actions,
+      selector,
+      editor,
+      script,
+      domMode,
+      (cancelledId) => sendHostIde(host, {
+        type: "browser_tool_cancel",
+        requestId: cancelledId
+      }),
+      expectedHost
+    );
+    hosts.add(host);
+    reindexHost(host);
+    makeHostPi(
+      host,
+      input.cwd,
+      input.sessionPath,
+      host.cliFlags,
+      input.modelArgsOverride
+    );
+    host.pi.start();
+    browserControls.set(host.controlCapability, host);
+    syncHostRuntime(host);
+    log(`host open (session=${input.sessionPath ?? "new"}, cwd=${input.cwd})`);
+    return host;
+  }
   const createChannel = (ws, intent, remote) => {
     let activeWs = ws;
-    let processEnded = false;
-    let currentSessionId = intent.kind === "session" ? intent.sessionId : void 0;
+    let disposed = false;
+    let channel;
     const persistent = remote ? new PersistentSession(() => dispose()) : null;
-    const controlCapability = (0, import_node_crypto5.randomBytes)(24).toString("hex");
-    const browserToolBroker = new BrowserToolBroker();
-    const extensionUiState = new ExtensionUiState();
-    const send = (frame) => {
-      if (frame.channel === "rpc") extensionUiState.record(frame.payload);
+    const deliver = (frame) => {
+      if (disposed) return;
       if (activeWs?.readyState !== import_websocket.default.OPEN) return;
       if (opts.debug) log(`\u2192 ui ${redactDebugFrame(frame).slice(0, 200)}`);
       activeWs.send(JSON.stringify(frame));
     };
+    const send = deliver;
     const respond = (id, payload) => send({ channel: "ide", payload: { ...payload, id } });
-    let currentSessionPath = intent.kind === "session" ? intent.sessionPath : void 0;
-    let activeCliFlags = readSessionCliFlags(currentSessionPath ?? "");
-    let cliFlagsNeedSessionPersistence = false;
-    let workspaceDir = currentSessionPath ? getSessionInfo(currentSessionPath).cwd ?? process.cwd() : "workspaceDir" in intent && intent.workspaceDir ? intent.workspaceDir : process.cwd();
-    const trust = new TrustRuntime(workspaceDir);
-    const modelFallback = new ModelConfigFallback();
-    let lastPiCommandLine = "";
-    const helperExtensionArgs = () => {
-      const base = (0, import_node_path16.dirname)(process.argv[1] ?? "");
-      const candidates = [
-        (0, import_node_path16.join)(base, "pi-helper-extension.mjs"),
-        (0, import_node_path16.join)(base, "..", "src", "bridge", "pi-helper-extension.mjs"),
-        (0, import_node_path16.join)(base, "..", "..", "src", "bridge", "pi-helper-extension.mjs")
-      ];
-      const found = candidates.find((candidate) => (0, import_node_fs18.existsSync)(candidate));
-      return found ? ["--extension", found] : [];
-    };
-    const makePi = (cwd, sessionPath, flags = readSessionCliFlags(sessionPath ?? ""), modelArgsOverride) => {
-      const modelArgs = modelArgsOverride ?? (sessionPath ? sessionModelArgs(sessionPath) : []);
-      const args = [
-        ...helperExtensionArgs(),
-        ...opts.piArgs,
-        ...sessionPath ? ["--session", sessionPath] : [],
-        ...modelArgs,
-        ...cliFlagArgs(flags),
-        ...trust.launchArgs()
-      ];
-      processEnded = false;
-      lastPiCommandLine = `${piCommand} --mode rpc ${args.join(" ")}`.trim();
-      const proc = new PiProcess(
-        piCommand,
-        {
-          onEvent: (event) => {
-            if (proc !== pi2 || disposed) return;
-            if (persistent) {
-              persistent.record(event);
-              if (event.type === "response" && event.success) {
-                if (event.command === "get_state") {
-                  const state = event.data;
-                  currentSessionId = state.sessionId;
-                  currentSessionPath = state.sessionFile ?? currentSessionPath;
-                } else if (event.command === "get_messages") {
-                  event.live = persistent.snapshot();
-                } else if ((event.command === "switch_session" || event.command === "new_session") && !event.data?.cancelled) {
-                  currentSessionId = void 0;
-                  persistent.reset();
-                }
-              }
-            }
-            send({ channel: "rpc", payload: compactHistoryResponse(event) });
-          },
-          onBoot: () => {
-            if (proc !== pi2 || disposed) return;
-            persistent?.reset();
-            modelFallback.reset();
-            extensionUiState.clear();
-          },
-          onExit: (_code, _signal, error, kind) => {
-            persistent?.reset();
-            if (kind === "config" && modelFallback.use()) {
-              const from = currentSessionPath ? readSessionModel(currentSessionPath) : void 0;
-              const to = readDefaultModelSetting({
-                workspace: workspaceDir,
-                workspaceTrusted: trust.isTrusted()
-              });
-              send({
-                channel: "rpc",
-                payload: {
-                  type: "model_fallback",
-                  ...from ? { from } : {},
-                  ...to ? { to } : {}
-                }
-              });
-              restartPi(currentSessionPath, activeCliFlags, []);
-              return;
-            }
-            processEnded = true;
-            if (!activeWs) return dispose();
-            send({
-              channel: "rpc",
-              payload: {
-                type: "connection_closed",
-                command: lastPiCommandLine,
-                ...error ? { error } : {}
-              }
-            });
-          },
-          onStderr: (line) => {
-            if (!line.trim()) return;
-            console.error(`[pi:err] ${line}`);
-            if (stderrAllowed()) {
-              send({ channel: "rpc", payload: { type: "pi_stderr", line } });
-            }
-          },
-          // OSC 777 notify (turn complete etc.): the webview turns it into a
-          // browser notification when the window is hidden
-          onNotify: (n) => {
-            const seq = ++notifySeq;
-            console.error(`[bridge] notify #${seq} title=${n.title}`);
-            bridgeLog(
-              `bridge notify #${seq} title=${n.title} body=${(n.body ?? "").slice(0, 60)}`
-            );
-            send({
-              channel: "rpc",
-              payload: { type: "pi_notify", title: n.title, body: n.body }
-            });
-          },
-          log
-        },
-        {
-          cwd,
-          env: {
-            ...process.env,
-            PI_WEBVIEW: "1",
-            PI_WEBVIEW_BROWSER_CONTROL_URL: `http://${LOOPBACK_IP}:${port}/internal/browser-tool`,
-            PI_WEBVIEW_BROWSER_CONTROL_CAPABILITY: controlCapability
-          },
-          args
-        }
-      );
-      trust.setWorkspace(cwd);
-      trust.onLaunched();
-      return proc;
-    };
-    let pi2 = makePi(workspaceDir, currentSessionPath, activeCliFlags);
-    pi2.start();
-    log(`channel open (intent=${intent.kind})`);
-    const restartPi = (sessionPath, flags, modelArgsOverride) => {
-      activeCliFlags = { ...flags };
-      extensionUiState.clear();
-      send({
-        channel: "rpc",
-        payload: { type: "connection_closed", reason: "restart" }
-      });
-      void pi2.disposeAndWait().then(() => {
-        if (disposed) return;
-        currentSessionPath = sessionPath && (0, import_node_fs18.existsSync)(sessionPath) ? sessionPath : void 0;
-        cliFlagsNeedSessionPersistence = !currentSessionPath && Object.keys(activeCliFlags).length > 0;
-        pi2 = makePi(workspaceDir, currentSessionPath, activeCliFlags, modelArgsOverride);
-        pi2.start();
-        send({ channel: "rpc", payload: { type: "pi_restarted" } });
-      });
-    };
-    const switchWorkspace = (newCwd, sessionPath) => new Promise((resolve5) => {
-      workspaceDir = newCwd;
-      currentSessionId = void 0;
-      currentSessionPath = sessionPath;
-      pi2.dispose();
-      activeCliFlags = readSessionCliFlags(sessionPath ?? "");
-      cliFlagsNeedSessionPersistence = false;
-      pi2 = makePi(newCwd, sessionPath, activeCliFlags);
-      pi2.start();
-      resolve5();
+    const intentPath = intent.kind === "session" ? intent.sessionPath : void 0;
+    const intentId = intent.kind === "session" ? intent.sessionId : void 0;
+    const existingHost = findHost(intentPath, intentId);
+    const initialCwd = intentPath ? getSessionInfo(intentPath).cwd ?? process.cwd() : "workspaceDir" in intent && intent.workspaceDir ? intent.workspaceDir : process.cwd();
+    let activeHost = existingHost ?? createSessionHost({
+      cwd: initialCwd,
+      sessionPath: intentPath,
+      sessionId: intentId,
+      remoteRetained: remote
     });
-    const stageCliFlags = (next, requestedPath) => {
-      const sessionPath = requestedPath ?? currentSessionPath;
+    if (remote) activeHost.remoteRetained = true;
+    const bindHost = (next) => {
+      if (next === activeHost) {
+        cancelHostIdle(next);
+        return;
+      }
+      activeHost.viewers.delete(channel);
+      if (activeHost.viewers.size === 0 && !activeHost.live.busy())
+        scheduleHostIdle(activeHost);
+      activeHost = next;
+      activeHost.viewers.add(channel);
+      cancelHostIdle(activeHost);
+      if (remote) activeHost.remoteRetained = true;
+    };
+    const handleSwitchSession = (payload) => {
+      const path = payload.sessionPath;
+      const responseId = payload.id ?? "";
+      if (!path) {
+        deliver({
+          channel: "rpc",
+          payload: {
+            type: "response",
+            command: "switch_session",
+            id: responseId,
+            success: false,
+            error: "switch_session requires a sessionPath"
+          }
+        });
+        return;
+      }
+      const host = activeHost;
+      let target = findHost(path);
+      if (!target) {
+        let cwd = host.workspaceDir;
+        try {
+          cwd = getSessionInfo(path).cwd ?? cwd;
+        } catch {
+        }
+        target = createSessionHost({
+          cwd,
+          sessionPath: path,
+          remoteRetained: remote
+        });
+      }
+      bindHost(target);
+      const live = target.live.snapshot();
+      deliver({
+        channel: "rpc",
+        payload: {
+          type: "response",
+          command: "switch_session",
+          id: responseId,
+          success: true,
+          data: { cancelled: false },
+          ...live.length > 0 ? { reattached: true } : {}
+        }
+      });
+      for (const event of target.extensionUiState.events())
+        deliver({ channel: "rpc", payload: event });
+    };
+    const handleNewSession = (payload) => {
+      const host = activeHost;
+      const next = createSessionHost({
+        cwd: host.workspaceDir,
+        flags: host.cliFlags,
+        remoteRetained: remote,
+        cliFlagsNeedSessionPersistence: Object.keys(host.cliFlags).length > 0
+      });
+      bindHost(next);
+      deliver({
+        channel: "rpc",
+        payload: {
+          type: "response",
+          command: "new_session",
+          id: payload.id ?? "",
+          success: true,
+          data: { cancelled: false }
+        }
+      });
+    };
+    const stageCliFlags = (host, next, requestedPath) => {
+      const sessionPath = requestedPath ?? host.sessionPath;
       if (sessionPath) writeSessionCliFlags(sessionPath, next);
-      activeCliFlags = { ...next };
-      currentSessionPath = sessionPath;
-      cliFlagsNeedSessionPersistence = !sessionPath && Object.keys(activeCliFlags).length > 0;
+      const previousPath = host.sessionPath;
+      host.cliFlags = { ...next };
+      host.sessionPath = sessionPath;
+      reindexHost(host, previousPath);
+      host.cliFlagsNeedSessionPersistence = !sessionPath && Object.keys(host.cliFlags).length > 0;
       return sessionPath;
     };
     const handleIde = (req) => {
+      const host = activeHost;
       const handleMockOrUnsupported = (request) => {
         if (mockIde) {
           mockIde.handle(request, (out) => {
@@ -8206,11 +8464,13 @@ function main() {
           return;
         }
         case "storeSession": {
-          if (cliFlagsNeedSessionPersistence) {
-            writeSessionCliFlags(req.path, activeCliFlags);
-            cliFlagsNeedSessionPersistence = false;
+          if (host.cliFlagsNeedSessionPersistence) {
+            writeSessionCliFlags(req.path, host.cliFlags);
+            host.cliFlagsNeedSessionPersistence = false;
           }
-          currentSessionPath = req.path;
+          const previousPath = host.sessionPath;
+          host.sessionPath = req.path;
+          reindexHost(host, previousPath);
           respond(req.id ?? "", { ok: true });
           return;
         }
@@ -8231,14 +8491,14 @@ function main() {
           respond(req.id ?? "", {
             ok: true,
             data: {
-              info: readStartupInfo(pi2.pid),
-              statusSnapshot: extensionUiState.statuses()
+              info: readStartupInfo(host.pi.pid),
+              statusSnapshot: host.extensionUiState.statuses()
             }
           });
           return;
         }
         case "getWorkspace": {
-          respond(req.id ?? "", { ok: true, data: { workspace: workspaceDir } });
+          respond(req.id ?? "", { ok: true, data: { workspace: host.workspaceDir } });
           return;
         }
         case "getVersion": {
@@ -8249,14 +8509,18 @@ function main() {
           return;
         }
         case "getCliFlags": {
-          const sessionPath = req.sessionPath ?? currentSessionPath;
-          if (sessionPath) currentSessionPath = sessionPath;
+          const sessionPath = req.sessionPath ?? host.sessionPath;
+          if (sessionPath && sessionPath !== host.sessionPath) {
+            const previousPath = host.sessionPath;
+            host.sessionPath = sessionPath;
+            reindexHost(host, previousPath);
+          }
           void availableCliFlags().then(
             (available) => respond(req.id ?? "", {
               ok: true,
               data: {
                 available,
-                values: sessionPath && (0, import_node_fs18.existsSync)(sessionPath) ? readSessionCliFlags(sessionPath) : { ...activeCliFlags }
+                values: sessionPath && (0, import_node_fs18.existsSync)(sessionPath) ? readSessionCliFlags(sessionPath) : { ...host.cliFlags }
               }
             })
           );
@@ -8264,9 +8528,9 @@ function main() {
         }
         case "setCliFlags": {
           const next = req.flags ?? {};
-          const sessionPath = stageCliFlags(next, req.sessionPath);
+          const sessionPath = stageCliFlags(host, next, req.sessionPath);
           respond(req.id ?? "", { ok: true, data: { flags: next } });
-          restartPi(sessionPath, next);
+          restartHost(host, sessionPath, next);
           return;
         }
         case "getBalance": {
@@ -8282,7 +8546,7 @@ function main() {
         case "getThinkingSettings": {
           respond(req.id ?? "", {
             ok: true,
-            data: readThinkingSettings(workspaceDir)
+            data: readThinkingSettings(host.workspaceDir)
           });
           return;
         }
@@ -8290,7 +8554,7 @@ function main() {
           try {
             respond(req.id ?? "", {
               ok: true,
-              data: listDirectory(req.path, workspaceDir)
+              data: listDirectory(req.path, host.workspaceDir)
             });
           } catch (err) {
             respond(req.id ?? "", {
@@ -8400,7 +8664,7 @@ function main() {
           try {
             respond(req.id ?? "", {
               ok: true,
-              data: listWorkspaceDirectory(req.path, workspaceDir)
+              data: listWorkspaceDirectory(req.path, host.workspaceDir)
             });
           } catch (err) {
             respond(req.id ?? "", {
@@ -8414,7 +8678,7 @@ function main() {
           try {
             respond(req.id ?? "", {
               ok: true,
-              data: readWorkspaceFile(req.path, workspaceDir)
+              data: readWorkspaceFile(req.path, host.workspaceDir)
             });
           } catch (err) {
             respond(req.id ?? "", {
@@ -8427,7 +8691,7 @@ function main() {
         case "setWorkspace": {
           let targetPath;
           try {
-            targetPath = listDirectory(req.path, workspaceDir).path;
+            targetPath = listDirectory(req.path, host.workspaceDir).path;
           } catch (err) {
             respond(req.id ?? "", {
               ok: false,
@@ -8444,47 +8708,74 @@ function main() {
             });
             return;
           }
-          if (moving) pi2.dispose();
-          try {
-            if (req.action === "fork" && req.sessionPath) {
-              const res = forkSession(req.sessionPath, targetPath);
-              sessionPath = res.path;
-            } else if (moving && req.sessionPath) {
+          if (moving && req.sessionPath) {
+            const source = findHost(req.sessionPath);
+            const sourceHost = source ?? host;
+            const savedPath = sourceHost.sessionPath;
+            const savedCwd = sourceHost.workspaceDir;
+            const savedFlags = sourceHost.cliFlags;
+            const sourceWasActive = sourceHost === host;
+            disposeHost(sourceHost);
+            try {
               const res = moveSession(req.sessionPath, targetPath);
               sessionPath = res.path;
-            } else if (req.action === "resume") {
-              if (!req.sessionPath) {
-                respond(req.id ?? "", {
-                  ok: false,
-                  error: "workspace resume requires a session path"
+            } catch (err) {
+              const reason = err instanceof Error ? err.message : String(err);
+              if (sourceWasActive) {
+                const fallback = createSessionHost({
+                  cwd: savedCwd,
+                  sessionPath: savedPath,
+                  flags: savedFlags,
+                  remoteRetained: remote
                 });
-                return;
+                bindHost(fallback);
               }
-              sessionPath = req.sessionPath;
-            }
-          } catch (err) {
-            const reason = err instanceof Error ? err.message : String(err);
-            const restart = moving ? switchWorkspace(workspaceDir, currentSessionPath) : Promise.resolve();
-            void restart.then(
-              () => respond(req.id ?? "", {
+              respond(req.id ?? "", {
                 ok: false,
-                error: `${moving ? "move" : "fork"} into the new folder failed: ${reason}`
-              })
-            );
-            return;
+                error: `move into the new folder failed: ${reason}`
+              });
+              return;
+            }
+          } else if (req.action === "fork" && req.sessionPath) {
+            try {
+              const res = forkSession(req.sessionPath, targetPath);
+              sessionPath = res.path;
+            } catch (err) {
+              respond(req.id ?? "", {
+                ok: false,
+                error: `fork into the new folder failed: ${err instanceof Error ? err.message : String(err)}`
+              });
+              return;
+            }
+          } else if (req.action === "resume") {
+            if (!req.sessionPath) {
+              respond(req.id ?? "", {
+                ok: false,
+                error: "workspace resume requires a session path"
+              });
+              return;
+            }
+            sessionPath = req.sessionPath;
           }
-          const startOn = moving || req.action === "resume" ? sessionPath : void 0;
-          void switchWorkspace(targetPath, startOn).then(
-            () => respond(req.id ?? "", {
-              ok: true,
-              data: { workspace: targetPath, sessionPath }
-            })
-          ).catch(
-            (err) => respond(req.id ?? "", {
-              ok: false,
-              error: `workspace switch failed: ${err instanceof Error ? err.message : String(err)}`
-            })
-          );
+          const bindTarget = moving || req.action === "resume" ? sessionPath : void 0;
+          let nextHost = bindTarget ? findHost(bindTarget) : void 0;
+          if (!nextHost) {
+            nextHost = createSessionHost({
+              cwd: targetPath,
+              sessionPath: bindTarget,
+              remoteRetained: remote
+            });
+          }
+          bindHost(nextHost);
+          const live = nextHost.live.snapshot();
+          respond(req.id ?? "", {
+            ok: true,
+            data: {
+              workspace: targetPath,
+              sessionPath,
+              ...live.length > 0 ? { reattached: true } : {}
+            }
+          });
           return;
         }
         case "listSessions": {
@@ -8494,7 +8785,7 @@ function main() {
           const sessions = whitelist ? listSessions(void 0, void 0, whitelist) : req.workspace ? listSessions(void 0, req.workspace) : listSessions(void 0);
           respond(req.id ?? "", {
             ok: true,
-            data: { sessions, workspace: workspaceDir }
+            data: { sessions, workspace: host.workspaceDir }
           });
           return;
         }
@@ -8503,8 +8794,8 @@ function main() {
             ok: true,
             data: getPiSettings(
               {
-                workspace: workspaceDir,
-                workspaceTrusted: trust.isTrusted()
+                workspace: host.workspaceDir,
+                workspaceTrusted: host.trust.isTrusted()
               },
               req.key
             )
@@ -8513,8 +8804,8 @@ function main() {
         }
         case "applySettings": {
           const ctx = {
-            workspace: workspaceDir,
-            workspaceTrusted: trust.isTrusted()
+            workspace: host.workspaceDir,
+            workspaceTrusted: host.trust.isTrusted()
           };
           if (req.settings.length > 0) {
             const result = setPiSettingsFile(req.settings, ctx);
@@ -8527,17 +8818,17 @@ function main() {
             }
           }
           const flagsProvided = req.flags !== void 0;
-          const nextFlags = flagsProvided ? req.flags : activeCliFlags;
-          const sessionPath = flagsProvided ? stageCliFlags(nextFlags, req.sessionPath) : currentSessionPath;
+          const nextFlags = flagsProvided ? req.flags : host.cliFlags;
+          const sessionPath = flagsProvided ? stageCliFlags(host, nextFlags, req.sessionPath) : host.sessionPath;
           respond(req.id ?? "", { ok: true, data: { needsRestart: true } });
-          restartPi(sessionPath, nextFlags);
+          restartHost(host, sessionPath, nextFlags);
           return;
         }
         case "setSetting":
         case "setSettings": {
           const ctx = {
-            workspace: workspaceDir,
-            workspaceTrusted: trust.isTrusted()
+            workspace: host.workspaceDir,
+            workspaceTrusted: host.trust.isTrusted()
           };
           const res = req.type === "setSettings" ? setPiSettingsFile(req.settings, ctx) : setPiSettingFile(req.key, req.value, { ...ctx, scope: req.scope });
           if (!res.ok) {
@@ -8545,19 +8836,20 @@ function main() {
             return;
           }
           respond(req.id ?? "", { ok: true, data: { needsRestart: true } });
-          restartPi(
-            currentSessionPath,
-            currentSessionPath ? readSessionCliFlags(currentSessionPath) : activeCliFlags
+          restartHost(
+            host,
+            host.sessionPath,
+            host.sessionPath ? readSessionCliFlags(host.sessionPath) : host.cliFlags
           );
           return;
         }
         case "getTrust": {
-          respond(req.id ?? "", { ok: true, data: trust.result() });
+          respond(req.id ?? "", { ok: true, data: host.trust.result() });
           return;
         }
         case "applyTrustOption": {
           try {
-            respond(req.id ?? "", { ok: true, data: trust.apply(req.option) });
+            respond(req.id ?? "", { ok: true, data: host.trust.apply(req.option) });
           } catch (err) {
             respond(req.id ?? "", {
               ok: false,
@@ -8601,13 +8893,13 @@ function main() {
           return;
         }
         case "readLinkImage": {
-          void readLinkImage(req.path, workspaceDir).then(
+          void readLinkImage(req.path, host.workspaceDir).then(
             (data) => respond(req.id ?? "", { ok: true, data })
           );
           return;
         }
         case "openLocalLink": {
-          void inspectLocalLink(req.path, workspaceDir).then(openLocalLinkNatively).then(() => respond(req.id ?? "", { ok: true })).catch(
+          void inspectLocalLink(req.path, host.workspaceDir).then(openLocalLinkNatively).then(() => respond(req.id ?? "", { ok: true })).catch(
             (err) => respond(req.id ?? "", {
               ok: false,
               error: err instanceof Error && err.message === "nativeLinkBlocked" ? "nativeLinkBlocked" : "openLocalLinkFailed"
@@ -8616,7 +8908,7 @@ function main() {
           return;
         }
         case "openFile": {
-          void revealFileInSystemManager(req.path, workspaceDir).then((path) => respond(req.id ?? "", { ok: true, data: { path } })).catch(
+          void revealFileInSystemManager(req.path, host.workspaceDir).then((path) => respond(req.id ?? "", { ok: true, data: { path } })).catch(
             (err) => respond(req.id ?? "", {
               ok: false,
               error: err instanceof Error ? err.message : String(err)
@@ -8649,9 +8941,21 @@ function main() {
         }
         case "deleteSession": {
           try {
-            for (const other of channels) {
-              if (other !== channel && other.detached && other.matches(null, req.path))
-                other.dispose();
+            for (const candidate of [...hosts]) {
+              if (candidate.sessionPath !== req.path) continue;
+              const wasActive = candidate === activeHost;
+              const workspace = candidate.workspaceDir;
+              const flags = candidate.cliFlags;
+              disposeHost(candidate);
+              if (wasActive) {
+                const replacement = createSessionHost({
+                  cwd: workspace,
+                  flags,
+                  remoteRetained: remote,
+                  cliFlagsNeedSessionPersistence: Object.keys(flags).length > 0
+                });
+                bindHost(replacement);
+              }
             }
             deleteSessionFile(req.path);
             respond(req.id ?? "", { ok: true });
@@ -8668,9 +8972,10 @@ function main() {
         // + pi_restarted and re-initializes transparently
         case "restartPi": {
           respond(req.id ?? "", { ok: true });
-          restartPi(
-            currentSessionPath,
-            currentSessionPath ? readSessionCliFlags(currentSessionPath) : activeCliFlags
+          restartHost(
+            host,
+            host.sessionPath,
+            host.sessionPath ? readSessionCliFlags(host.sessionPath) : host.cliFlags
           );
           return;
         }
@@ -8686,7 +8991,13 @@ function main() {
           return;
         }
         case "browserToolResponse": {
-          const accepted = browserToolBroker.resolve(req.requestId, req.result);
+          let accepted = false;
+          for (const candidate of hosts) {
+            if (candidate.browserToolBroker.resolve(req.requestId, req.result)) {
+              accepted = true;
+              break;
+            }
+          }
           respond(req.id ?? "", {
             ok: accepted,
             ...accepted ? {} : { error: "browser tool request is no longer pending" }
@@ -8702,7 +9013,7 @@ function main() {
         }
         case "forkSession": {
           try {
-            const res = forkSession(req.sourcePath, workspaceDir);
+            const res = forkSession(req.sourcePath, host.workspaceDir);
             respond(req.id ?? "", { ok: true, data: res });
           } catch (err) {
             respond(req.id ?? "", {
@@ -8741,17 +9052,19 @@ function main() {
       }
       if (frame.channel === "rpc") {
         const payload = frame.payload;
-        if (payload.type === "extension_ui_response") persistent?.answered(payload.id);
-        const recoverNewSession = shouldRestartPiForNewSession(payload.type, pi2.running);
-        if (payload.type === "switch_session" && payload.sessionPath) {
-          currentSessionPath = payload.sessionPath;
-          cliFlagsNeedSessionPersistence = false;
-        } else if (payload.type === "new_session") {
-          currentSessionPath = void 0;
-          cliFlagsNeedSessionPersistence = Object.keys(activeCliFlags).length > 0;
-          if (recoverNewSession) restartPi(void 0, activeCliFlags);
+        if (payload.type === "extension_ui_response") {
+          activeHost.live.answered(payload.id);
+          syncHostRuntime(activeHost);
         }
-        pi2.send(frame.payload);
+        if (payload.type === "switch_session") {
+          handleSwitchSession(payload);
+          return;
+        }
+        if (payload.type === "new_session") {
+          handleNewSession(payload);
+          return;
+        }
+        activeHost.pi.send(frame.payload);
         return;
       }
       if (frame.channel === "ide") {
@@ -8760,17 +9073,15 @@ function main() {
       }
       log("unknown channel, ignored");
     };
-    let disposed = false;
-    let channel;
     const dispose = () => {
       if (disposed) return;
       disposed = true;
       persistent?.dispose();
-      pi2.dispose();
-      browserToolBroker.dispose();
-      browserControls.delete(controlCapability);
-      channels.delete(channel);
+      activeHost?.viewers.delete(channel);
+      if (activeHost && activeHost.viewers.size === 0 && !activeHost.live.busy())
+        scheduleHostIdle(activeHost);
       browserHandoffs.removeChannel(channel);
+      channels.delete(channel);
       startIdleTimer();
     };
     const bindSocket = (socket, resumed) => {
@@ -8780,10 +9091,9 @@ function main() {
       socket.on("close", () => {
         if (disposed || socket !== activeWs) return;
         activeWs = null;
-        if (!persistent || processEnded) return dispose();
-        browserToolBroker.dispose();
+        if (!persistent || activeHost.processEnded) return dispose();
         persistent.detach();
-        log("remote client detached; retaining pi");
+        log("remote client detached; retaining session host");
       });
       socket.on("error", () => socket.terminate());
       if (!persistent) return;
@@ -8808,76 +9118,44 @@ function main() {
       }
       const previous = activeWs;
       activeWs = nextWs;
-      if (previous && !handoff) browserToolBroker.dispose();
       browserHandoffs.removeChannel(channel);
       bindSocket(nextWs, true);
       if (handoff) send({ channel: "ide", payload: { type: "browser_handoff_adopted" } });
-      for (const payload of extensionUiState.events()) send({ channel: "rpc", payload });
+      if (activeHost.live.snapshot().length > 0)
+        send({ channel: "ide", payload: { type: "session_reattached" } });
+      for (const payload of activeHost.extensionUiState.events())
+        send({ channel: "rpc", payload });
       if (previous?.readyState === import_websocket.default.OPEN) {
         if (handoff) previous.close(1e3, "handoff");
         else previous.close(4001, "session taken over");
       }
       log("channel reattached");
     };
-    const requestBrowserTool = (operation, signal, actions, selector, editor, script, domMode, expectedHost) => browserToolBroker.request(
-      operation,
-      ({
-        requestId,
-        operation: requested,
-        actions: requestedActions,
-        selector: requestedSelector,
-        editor: requestedEditor,
-        script: requestedScript,
-        domMode: requestedDomMode,
-        expectedHost: requestedExpectedHost
-      }) => {
-        send({
-          channel: "ide",
-          payload: {
-            type: "browser_tool_request",
-            requestId,
-            operation: requested,
-            ...requestedActions ? { actions: requestedActions } : {},
-            ...requestedSelector ? { selector: requestedSelector } : {},
-            ...requestedEditor ? { editor: requestedEditor } : {},
-            ...requestedScript ? { script: requestedScript } : {},
-            ...requestedDomMode ? { domMode: requestedDomMode } : {},
-            ...requestedExpectedHost ? { expectedHost: requestedExpectedHost } : {}
-          }
-        });
-      },
-      signal,
-      void 0,
-      actions,
-      selector,
-      editor,
-      script,
-      domMode,
-      (cancelledId) => send({
-        channel: "ide",
-        payload: { type: "browser_tool_cancel", requestId: cancelledId }
-      }),
-      expectedHost
-    );
     channel = {
-      matches: (id, path) => !!persistent && (!!id && id === currentSessionId || !!path && path === currentSessionPath),
+      matches: (id, path) => !!persistent && (!!id && id === activeHost.sessionId || !!path && path === activeHost.sessionPath),
       get detached() {
         return activeWs === null;
       },
-      requestBrowserTool,
+      deliver,
       attach,
       dispose
     };
-    bindSocket(ws, false);
+    activeHost.viewers.add(channel);
+    cancelHostIdle(activeHost);
     channels.add(channel);
-    browserControls.set(controlCapability, channel);
-    log(`client connected (total channels: ${channels.size})`);
+    bindSocket(ws, false);
+    if (activeHost.live.snapshot().length > 0)
+      deliver({ channel: "ide", payload: { type: "session_reattached" } });
+    for (const candidate of hosts)
+      deliver({ channel: "ide", payload: runtimeEventFor(candidate) });
+    log(`client connected (total channels: ${channels.size}, hosts: ${hosts.size})`);
     return channel;
   };
   let activeConnections = 0;
   let idleTimer = null;
   const startIdleTimer = () => {
-    if (opts.idleTimeoutMs <= 0 || activeConnections > 0 || channels.size > 0) return;
+    if (opts.idleTimeoutMs <= 0 || activeConnections > 0 || channels.size > 0 || [...hosts].some((host) => host.live.busy()))
+      return;
     if (idleTimer) clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
       console.log(`[bridge] no client for ${opts.idleTimeoutMs / 1e3}s \u2014 shutting down`);
@@ -8942,8 +9220,8 @@ function main() {
     createChannel(ws, intent, remote);
   });
   let port = opts.port ?? 0;
-  const hosts = bindHosts(opts.bindIp);
-  const servers = hosts.map(() => createHttpServer());
+  const bindAddresses = bindHosts(opts.bindIp);
+  const servers = bindAddresses.map(() => createHttpServer());
   const listen = (server, host, requestedPort) => new Promise((resolve5, reject) => {
     const onError = (error) => {
       server.off("listening", onListening);
@@ -8959,19 +9237,20 @@ function main() {
     server.listen(requestedPort, host);
   });
   const startServers = async () => {
-    port = await listen(servers[0], hosts[0], port);
+    port = await listen(servers[0], bindAddresses[0], port);
     for (let i = 1; i < servers.length; i++) {
-      await listen(servers[i], hosts[i], port);
+      await listen(servers[i], bindAddresses[i], port);
     }
     const wsUrl = `ws://${LOOPBACK_IP}:${port}?token=${token}`;
     console.log(`BRIDGE_READY ${wsUrl}`);
     console.log(opts.serve ? `UI:  http://${LOOPBACK_IP}:${port}/` : `WS:  ${wsUrl}`);
-    console.log(`BIND: ${hosts.join(", ")}`);
+    console.log(`BIND: ${bindAddresses.join(", ")}`);
     if (opts.serve && opts.open) openBrowser(`http://${LOOPBACK_IP}:${port}/`);
     startIdleTimer();
   };
   const shutdown = (code) => {
     for (const ch of channels) ch.dispose();
+    for (const host of [...hosts]) disposeHost(host);
     wss.close();
     for (const server of servers) {
       if (server.listening) server.close();
@@ -8983,7 +9262,7 @@ function main() {
   process.on("SIGTERM", () => shutdown(0));
   void startServers().catch((error) => {
     console.error(
-      `[bridge] bind fallito (${hosts.join(", ")}): ${error instanceof Error ? error.message : String(error)}`
+      `[bridge] bind fallito (${bindAddresses.join(", ")}): ${error instanceof Error ? error.message : String(error)}`
     );
     shutdown(1);
   });

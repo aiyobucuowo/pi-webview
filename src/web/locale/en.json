@@ -540,5 +540,7 @@
     "relationsDerived": "Derived session (fork/clone)",
     "relationsNoRelated": "No related sessions yet — fork or clone a session to create a relationship.",
     "closeWorkspaceLast": "Cannot close the last open workspace — open another workspace first."
-  }
+  },
+  "sessionRuntimeWorking": "Session is running",
+  "sessionRuntimeCompacting": "Session is compacting"
 }

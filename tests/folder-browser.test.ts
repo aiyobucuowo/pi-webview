@@ -329,14 +329,13 @@ test("bridge workspace validation precedes session/file side effects", () => {
   const bridge = readFileSync("src/bridge/index.ts", "utf8");
   const change = bridge.slice(bridge.indexOf('case "setWorkspace":'));
   const validation = change.indexOf(
-    "targetPath = listDirectory(req.path, workspaceDir).path",
+    "targetPath = listDirectory(req.path, host.workspaceDir).path",
   );
   assert.ok(validation >= 0);
   for (const effect of [
-    "pi.dispose()",
-    "forkSession(",
+    "disposeHost(",
     "moveSession(",
-    "switchWorkspace(",
+    "forkSession(",
   ]) {
     assert.ok(change.indexOf(effect) > validation, `${effect} must follow validation`);
   }

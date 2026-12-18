@@ -90,6 +90,14 @@ Do not invent scripts that are not in `package.json`.
   files) and caches by `mtime:size`. Fork/clone sessions are top-level project
   `.jsonl` files; spawned child sessions live nested under the parent session
   directory and are discovered generically through header `parentSession`.
+- **Background session hosts**: `src/bridge/index.ts` keeps a bridge-wide pool
+  of `SessionHost` pi processes keyed by session path/id. Browser channels are
+  views over a host; switching sessions binds another host instead of asking pi
+  to replace its runtime (pi's `switch_session` aborts the active turn). Each
+  host keeps a `PersistentSession` live snapshot, broadcasts
+  `sessionRuntime` (`working`/`compacting`/`idle`) to all clients and includes
+  `get_messages.live` for reattached views. Multiple sockets can view the same
+  host; idle hosts are parked briefly and busy hosts stay alive without viewers.
 - **Workspaces**: the sidebar shows an `openWorkspaces` whitelist. Opening a
   folder only adds it to the whitelist; per-group `＋` starts a new session in
   that workspace, `✕` closes it. The active workspace is the folder of the
