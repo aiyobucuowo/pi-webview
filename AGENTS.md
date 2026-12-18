@@ -20,8 +20,9 @@ This fork is standalone-browser only:
 - TypeScript (Node >= 22.6, native type stripping for `src/bridge` and tests),
   Vite for the web UI, `ws` for the bridge, `marked` + `DOMPurify` +
   `highlight.js` + `KaTeX` in the UI, no UI framework.
-- Package manager: **pnpm only** (`preinstall` guard in
-  `tools/check-package-manager.mjs`).
+- Package manager for development: **pnpm** (pnpm-workspace.yaml settings).
+  There is no preinstall guard: `pi install` / npm installs of this git repo
+  must be able to run `npm install` in the cloned repository.
 
 ```bash
 pnpm dev             # bridge (--debug) + vite HMR + browser
