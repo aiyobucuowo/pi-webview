@@ -15,7 +15,6 @@ import type {
   SessionSearchMatch,
   ChildSessionInfo,
   DirectoryListing,
-  StartupInfo,
   StartupInfoResponse,
   ThinkingSettings,
   PiSettingsResult,
@@ -86,7 +85,6 @@ import type {
   StatsBarPosition,
   PaletteId,
   ThemePreference,
-  UpdateAvailable,
 } from "../ide/protocol.ts";
 import { currentLocale, setLocale, t, tpl, isLocaleId } from "./i18n.ts";
 import { runtime } from "./environment.ts";
@@ -221,6 +219,7 @@ import {
 } from "./presented-ui.ts";
 import { createCompactionController } from "./compaction-controller.ts";
 import { createHistoryRenderer } from "./history-renderer.ts";
+import { createStartupBanner } from "./startup-banner.ts";
 import { contentToText } from "./session-content.ts";
 import {
   collapseFooterBindings,
@@ -7307,119 +7306,21 @@ function renderCustomMessageBubble(msg: {
 }
 
 // --- new-session welcome banner (pure UI, never persisted) -------------------
-// The pi-side extension writes the loaded resources (Context files / Skills /
-// Extensions — the TUI startup banner, Themes excluded) to a per-process file
-// at session_start; the host serves it via the getStartupInfo IDE request.
-// The webview renders ONE banner card in the chat, ONLY while the session is
-// still empty (new session / fresh boot): it is never part of the session
-// jsonl and never re-rendered from history.
 // set by loadHistory from the get_messages DATA (the DOM alone cannot tell
 // real messages from boot/loading log boxes)
 let sessionHasMessages = false;
 
-function buildStartupBanner(data: StartupInfo): HTMLElement {
-  const card = document.createElement("div");
-  card.className = "startup-card";
-  const section = (label: string, items: string[] | undefined): void => {
-    if (!items || items.length === 0) return;
-    const row = document.createElement("div");
-    row.className = "startup-section";
-    const tag = document.createElement("span");
-    tag.className = "startup-label";
-    tag.textContent = label;
-    row.appendChild(tag);
-    const text = document.createElement("span");
-    text.className = "startup-items";
-    text.textContent = items.join(", ");
-    row.appendChild(text);
-    card.appendChild(row);
-  };
-  section(t("startupContext"), data.contextFiles);
-  section(t("startupSkills"), data.skills);
-  section(t("startupExtensions"), data.extensions);
-  // outdated pi core / npm extensions: highlighted note(s) (the header
-  // button performs the update)
-  if (data.updateAvailable) appendStartupUpdateRow(card, data.updateAvailable);
-  return card;
-}
-
-// the pi-side check may finish AFTER the startup-info file was written:
-// append the row to the already-rendered banner when the second request
-// finally reports an available update (pi core and/or npm extensions)
-function appendStartupUpdateRow(card: HTMLElement, ua: UpdateAvailable): void {
-  if (ua.core && !card.querySelector(".startup-update-core")) {
-    const row = document.createElement("div");
-    row.className = "startup-section startup-update startup-update-core";
-    row.textContent = tpl(t("startupUpdateNote"), {
-      current: ua.core.current,
-      latest: ua.core.latest,
-    });
-    card.appendChild(row);
-  }
-  if (ua.extensions.length > 0 && !card.querySelector(".startup-update-exts")) {
-    const row = document.createElement("div");
-    row.className = "startup-section startup-update startup-update-exts";
-    row.textContent = tpl(t("startupExtensionsUpdateNote"), {
-      list: ua.extensions
-        .map((e) => `${e.name}: v${e.current} → v${e.latest}`)
-        .join(", "),
-    });
-    card.appendChild(row);
-  }
-}
+const startupBanner = createStartupBanner({
+  request: (req) => ideRequest(req),
+  addStatusMessage: () => addMsg("status"),
+  prependToThread: (element) => els.thread.prepend(element),
+  scrollToBottom: () => scrollToBottom(),
+  getSessionHasMessages: () => sessionHasMessages,
+});
 
 async function maybeShowStartupBanner(): Promise<void> {
-  const res = await ideRequest({ type: "getStartupInfo" });
-  if (!res?.ok) return;
-  const info = (res.data as { info?: StartupInfo | null } | undefined)?.info;
-  if (!info) return;
-  // one delayed re-request: the pi-side update check (npm registry lookups)
-  // may complete right after the startup-info file was written for this
-  // session (or a resumed one, after a window reload)
-  if (!info.updateAvailable) {
-    setTimeout(() => {
-      void refreshStartupUpdate();
-    }, 4000);
-  }
-  const hasResources =
-    info.contextFiles.length > 0 || info.skills.length > 0 || info.extensions.length > 0;
-  if (!hasResources && !info.updateAvailable) return;
-  // welcome banner: only while the chat has no real messages yet (new/empty
-  // session): the check is on the DATA (set by loadHistory), not the DOM —
-  // boot/loading log boxes may already sit in the thread
-  if (sessionHasMessages) return;
-  const wrapper = addMsg("status");
-  const card = buildStartupBanner(info);
-  startupBannerCard = card;
-  wrapper.appendChild(card);
-  // above any boot/loading log boxes flushed at the end of the resume
-  els.thread.prepend(wrapper);
-  scrollToBottom();
+  await startupBanner.maybeShow();
 }
-
-// second pass: if the update check finished after the first startup-info
-// read, surface the header button (any session) and the banner note while
-// the chat is still empty
-async function refreshStartupUpdate(): Promise<void> {
-  const res = await ideRequest({ type: "getStartupInfo" });
-  if (!res?.ok) return;
-  const info = (res.data as { info?: StartupInfo | null } | undefined)?.info;
-  if (!info?.updateAvailable) return;
-  if (sessionHasMessages) return; // the banner is new-session-only
-  if (startupBannerCard) {
-    appendStartupUpdateRow(startupBannerCard, info.updateAvailable);
-  } else {
-    const wrapper = addMsg("status");
-    const card = buildStartupBanner(info);
-    startupBannerCard = card;
-    wrapper.appendChild(card);
-    els.thread.prepend(wrapper);
-  }
-  scrollToBottom();
-}
-
-// last rendered startup banner card (null → not rendered this session)
-let startupBannerCard: HTMLElement | null = null;
 
 type SelectionPanel = HTMLDivElement & {
   editorSelection?: ActiveEditorSelection;
