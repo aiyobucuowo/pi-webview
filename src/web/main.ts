@@ -220,6 +220,7 @@ import {
 import { createCompactionController } from "./compaction-controller.ts";
 import { createHistoryRenderer } from "./history-renderer.ts";
 import { createStartupBanner } from "./startup-banner.ts";
+import { createWaitingResponse } from "./waiting-response.ts";
 import { contentToText } from "./session-content.ts";
 import {
   collapseFooterBindings,
@@ -252,8 +253,6 @@ import {
   emptyAgenticCounts,
   emptyAgenticMetricProgress,
   transitionAgenticMetricProgress,
-  WAITING_RESPONSE_DELAY_MS,
-  waitingResponseDelayRemaining,
   waitingResponseRestartAt,
   type AgenticBlock,
   type AgenticCounts,
@@ -4696,9 +4695,7 @@ function setThinkingBodyExpanded(body: HTMLElement, expanded: boolean): void {
       hydrateToolBody(tool);
     }
     updateThinkingTimer();
-    if (waitingTimerEl && waitingCardEl?.closest(".agentic-thinking-body") === body) {
-      waitingTimerEl.textContent = `${Math.floor((performance.now() - waitingStartedAt) / 1000)}s`;
-    }
+    waitingResponse.refreshTimerForBody(body);
   }
   if (body.classList.contains("agentic-thinking-body")) {
     for (const [card, state] of toolTimers) {
@@ -4937,117 +4934,50 @@ function interruptThinking(): void {
 }
 
 // --- "Waiting for response" indicator (provider inactivity watchdog) -------
-// `turn_start` arms the initial wait before every provider request. Every text
-// delta resets the same 1s timeout: this also exposes a long silent interval
-// inside one response, for example while the provider prepares a tool call
-// after already streaming prose. Thinking and tool cards have their own live
-// spinner/timer, so they need no additional waiting indicator.
-// Before any content, waiting lives in the thinking slot and can be promoted
-// in place. After visible text, it lives at the message tail and disappears as
-// soon as another text/tool/end event arrives.
+// state/timers/card live in waiting-response.ts; thin wrappers keep the
+// event-rendering sites readable.
 
-let waitingCardEl: HTMLElement | null = null;
-let waitingTimerEl: HTMLElement | null = null;
-let waitingLabelEl: HTMLElement | null = null;
-let waitingSpinnerEl: HTMLElement | null = null;
-let waitingContentEl: HTMLElement | null = null;
-let waitingStartedAt = 0;
-let waitingClock: ReturnType<typeof setInterval> | null = null;
-let waitingTimeout: ReturnType<typeof setTimeout> | null = null;
+function markWaitingOnlyAgenticBlock(block: AgenticBlock): void {
+  const counts = agenticCounts(block.root);
+  if (AGENTIC_METRICS.every((metric) => counts[metric] === 0)) {
+    block.root.dataset.waitingOnly = "true";
+    renderAgenticThinkingSummary(block.root);
+  }
+}
+
+const waitingResponse = createWaitingResponse({
+  isWorking: () => working,
+  getAgenticThinking: () => agenticThinking,
+  getThinkingSlot: () => thinkingSlot,
+  ensureAssistantBubble: () => openAssistantBubble(),
+  ensureLiveAgenticBlock: () => ensureLiveAgenticBlock(),
+  markWaitingOnlyAgentic: (block) => markWaitingOnlyAgenticBlock(block),
+  wireThinkingHead: (head, body) => wireThinkingHead(head, body),
+  applyToolChain: () => applyToolChain(),
+  scrollToBottom: () => scrollToBottom(),
+  removeEmptyActiveAgenticBlock: () => removeEmptyActiveAgenticBlock(),
+});
+
 let initialAgentWaitStartedAt = 0;
 
 function armWaitingResponse(reset = true, startedAt = performance.now()): void {
-  // agent_start begins the user-visible wait. The first turn_start must not
-  // restart that clock: otherwise provider setup latency is added to the
-  // configured delay and Waiting can be replaced before the browser paints it.
-  if (!reset && (waitingTimeout || waitingCardEl)) return;
-  if (waitingTimeout) {
-    clearTimeout(waitingTimeout);
-    waitingTimeout = null;
-  }
-  waitingStartedAt = startedAt;
-  waitingTimeout = setTimeout(
-    () => {
-      waitingTimeout = null;
-      // an agent run must be active: without it (rejected prompt, extension
-      // command without a turn) there is no model request — nothing to wait for
-      if (working) showWaitingBlock();
-    },
-    waitingResponseDelayRemaining(startedAt, performance.now()),
-  );
+  waitingResponse.arm(reset, startedAt);
 }
 
-function showWaitingBlock(): void {
-  if (waitingCardEl) return;
-  // In agentic mode waiting is part of the current consecutive chain from the
-  // beginning. Do not create an empty assistant text wrapper just to host it.
-  if (!agenticThinking && (!currentMsg || !thinkingSlot)) openAssistantBubble();
-  const agenticBlock = agenticThinking ? ensureLiveAgenticBlock() : null;
-  const destination = agenticBlock?.body ?? thinkingSlot;
-  if (!destination) return;
-  if (agenticBlock) {
-    const counts = agenticCounts(agenticBlock.root);
-    if (AGENTIC_METRICS.every((metric) => counts[metric] === 0)) {
-      agenticBlock.root.dataset.waitingOnly = "true";
-      renderAgenticThinkingSummary(agenticBlock.root);
-    }
-  }
-  const card = document.createElement("div");
-  card.className = "thinking-card waiting-card";
-  waitingCardEl = card;
-  const head = document.createElement("div");
-  head.className = "thinking-head";
-  const label = document.createElement("span");
-  label.className = "thinking-label";
-  label.textContent = t("waitingResponse");
-  waitingLabelEl = label;
-  const spinner = document.createElement("span");
-  spinner.className = "spinner";
-  waitingSpinnerEl = spinner;
-  waitingTimerEl = document.createElement("span");
-  waitingTimerEl.className = "thinking-timer";
-  // the wait is already 1s when it appears: the seconds start from there
-  waitingTimerEl.textContent = `${Math.floor(WAITING_RESPONSE_DELAY_MS / 1000)}s`;
-  head.append(spinner, label, waitingTimerEl);
-  card.appendChild(head);
-  const content = document.createElement("div");
-  content.className = "thinking-content";
-  content.hidden = true;
-  waitingContentEl = content;
-  if (!agenticBlock) wireThinkingHead(head, content);
-  card.appendChild(content);
-  destination.appendChild(card);
-  if (!agenticBlock) applyToolChain();
-  waitingClock = setInterval(() => {
-    if (!waitingTimerEl) return;
-    if (waitingTimerEl.closest<HTMLElement>(".agentic-thinking-body")?.hidden) return;
-    const secs = Math.floor((performance.now() - waitingStartedAt) / 1000);
-    waitingTimerEl.textContent = `${secs}s`;
-  }, 1000);
-  scrollToBottom();
+function disarmWaitingResponse(preserveEmptyAgentic = false): void {
+  waitingResponse.disarm(preserveEmptyAgentic);
 }
 
-// The model answered with a thought while waiting is visible: promote the
-// existing card in place. Only its label/state changes and its timer continues;
-// position and gaps remain exactly the same.
 function promoteWaitingToThinking(): void {
-  const card = waitingCardEl;
-  if (!card) return;
-  // Stop the waiting clock: the thinking clock takes over from the same start.
-  if (waitingClock !== null) {
-    clearInterval(waitingClock);
-    waitingClock = null;
-  }
-  if (waitingTimeout) {
-    clearTimeout(waitingTimeout);
-    waitingTimeout = null;
-  }
-  if (waitingLabelEl) waitingLabelEl.textContent = t("thought");
+  const waiting = waitingResponse.takeForPromotion();
+  if (!waiting) return;
+  const { card, spinnerEl, timerEl, contentEl, labelEl, startedAt } = waiting;
+  if (labelEl) labelEl.textContent = t("thought");
   card.classList.remove("waiting-card");
   thinkingEl = card;
-  thinkingSpinnerEl = waitingSpinnerEl;
-  thinkingTimerEl = waitingTimerEl;
-  thinkingContentEl = waitingContentEl;
+  thinkingSpinnerEl = spinnerEl;
+  thinkingTimerEl = timerEl;
+  thinkingContentEl = contentEl;
   thinkingRenderedLength = 0;
   if (thinkingContentEl) bindThinkingBody(thinkingContentEl, () => thinkingAccum);
   const agenticBlock = agenticThinking ? ensureLiveAgenticBlock() : null;
@@ -5064,34 +4994,9 @@ function promoteWaitingToThinking(): void {
       registerAgenticThought(card);
     }
   }
-  startThinkingTimer(waitingStartedAt);
-  waitingCardEl = null;
-  waitingTimerEl = null;
-  waitingSpinnerEl = null;
-  waitingLabelEl = null;
-  waitingContentEl = null;
+  startThinkingTimer(startedAt);
   updateThinkingBlocksButton();
   scrollToBottom();
-}
-
-function disarmWaitingResponse(preserveEmptyAgentic = false): void {
-  if (waitingTimeout) {
-    clearTimeout(waitingTimeout);
-    waitingTimeout = null;
-  }
-  if (waitingClock !== null) {
-    clearInterval(waitingClock);
-    waitingClock = null;
-  }
-  if (waitingCardEl) {
-    waitingCardEl.remove();
-    waitingCardEl = null;
-  }
-  waitingTimerEl = null;
-  waitingSpinnerEl = null;
-  waitingLabelEl = null;
-  waitingContentEl = null;
-  if (!preserveEmptyAgentic) removeEmptyActiveAgenticBlock();
 }
 
 /** Close current thought/tool grouping at an externally visible boundary. */
@@ -6895,7 +6800,7 @@ function renderRpcEvent(evt: RpcEvent): void {
       // a thought follows the waiting card: PROMOTE it in place (label
       // swapped, timer continues); without a waiting card a fresh thinking
       // block is created
-      if (waitingCardEl) {
+      if (waitingResponse.hasCard()) {
         promoteWaitingToThinking();
       } else {
         // a thought is already streaming: there is no model wait anymore —
